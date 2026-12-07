@@ -449,7 +449,7 @@ export const PurchasesPage: React.FC = () => {
             
             {/* Top Search Bar with F1 Badge & View Mode Toggle */}
             <div className="flex items-center gap-2">
-              <div className="relative flex-1 bg-white rounded-2xl border border-slate-200 shadow-sm flex items-center px-3.5 py-2.5 focus-within:ring-2 focus-within:ring-blue-500/20 focus-within:border-blue-600 transition-all">
+              <div className="relative flex-1 bg-slate-900/90 rounded-2xl border border-slate-800 shadow-sm flex items-center px-3.5 py-2.5 focus-within:ring-2 focus-within:ring-cyan-500/20 focus-within:border-cyan-500 transition-all">
                 <Search className="w-4 h-4 text-slate-400 mr-2.5 shrink-0" />
                 <input
                   ref={searchInputRef}
@@ -457,26 +457,26 @@ export const PurchasesPage: React.FC = () => {
                   placeholder="Buscar producto, código de barra o SKU..."
                   value={productCatalogSearch}
                   onChange={e => setProductCatalogSearch(e.target.value)}
-                  className="w-full bg-transparent text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none"
+                  className="w-full bg-transparent text-xs sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
                 />
                 {productCatalogSearch && (
-                  <button onClick={() => setProductCatalogSearch('')} className="p-1 text-slate-400 hover:text-slate-600">
+                  <button onClick={() => setProductCatalogSearch('')} className="p-1 text-slate-400 hover:text-slate-200">
                     <X className="w-3.5 h-3.5" />
                   </button>
                 )}
                 <div className="ml-2 hidden sm:flex items-center">
-                  <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-slate-100 text-slate-500 rounded-md border border-slate-200/80">
+                  <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-slate-800 text-slate-400 rounded-md border border-slate-700">
                     F1
                   </span>
                 </div>
               </div>
 
               {/* View Toggle Buttons */}
-              <div className="flex items-center bg-slate-100 p-1 rounded-2xl border border-slate-200/80 shrink-0">
+              <div className="flex items-center bg-slate-900/90 p-1 rounded-2xl border border-slate-800 shrink-0">
                 <button
                   type="button"
                   onClick={() => setCatalogView('grid')}
-                  className={`p-2 rounded-xl transition-all ${catalogView === 'grid' ? 'bg-[#0d28a6] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                  className={`p-2 rounded-xl transition-all ${catalogView === 'grid' ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}`}
                   title="Vista Cuadrícula"
                 >
                   <LayoutGrid className="w-4 h-4" />
@@ -484,7 +484,7 @@ export const PurchasesPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setCatalogView('list')}
-                  className={`p-2 rounded-xl transition-all ${catalogView === 'list' ? 'bg-[#0d28a6] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                  className={`p-2 rounded-xl transition-all ${catalogView === 'list' ? 'bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-200'}`}
                   title="Vista Lista"
                 >
                   <List className="w-4 h-4" />
@@ -496,8 +496,8 @@ export const PurchasesPage: React.FC = () => {
             {catalogView === 'grid' && (
               <div className="grid grid-cols-2 xs:grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-4 gap-3 sm:gap-3.5">
                 {filteredCatalogProducts.length === 0 ? (
-                  <div className="col-span-full py-16 text-center bg-white rounded-2xl border border-slate-200 shadow-sm p-6 text-slate-400 text-xs">
-                    <Package className="w-12 h-12 mx-auto text-slate-300 mb-2 stroke-[1.2]" />
+                  <div className="col-span-full py-16 text-center glass-panel rounded-2xl border border-slate-800 p-6 text-slate-400 text-xs">
+                    <Package className="w-12 h-12 mx-auto text-slate-600 mb-2 stroke-[1.2]" />
                     No se encontraron productos que coincidan con la búsqueda.
                   </div>
                 ) : (
@@ -512,15 +512,15 @@ export const PurchasesPage: React.FC = () => {
                       <div
                         key={p.id}
                         onClick={() => handleAddItemToCart(p.id)}
-                        className={`group bg-white text-slate-900 border rounded-2xl p-3 shadow-xs hover:shadow-md transition-all cursor-pointer relative flex flex-col justify-between min-h-[180px] select-none active:scale-[0.98] ${isAdded ? 'border-blue-500 ring-2 ring-blue-500/10' : 'border-slate-200/90 hover:border-blue-400'}`}
+                        className={`group glass-panel text-slate-100 border rounded-2xl p-3 hover:shadow-lg hover:shadow-cyan-500/5 transition-all cursor-pointer relative flex flex-col justify-between min-h-[180px] select-none active:scale-[0.98] ${isAdded ? 'border-cyan-500/70 ring-2 ring-cyan-500/20' : 'border-slate-800 hover:border-cyan-500/40'}`}
                       >
                         {/* Top Stock Badge */}
                         <div className="flex items-center justify-between">
-                          <span className="px-2.5 py-0.5 text-[10px] font-bold rounded-lg bg-[#0d28a6] text-white shadow-xs">
+                          <span className="px-2 py-0.5 text-[10px] font-bold rounded-lg bg-slate-800 text-cyan-400 border border-slate-700">
                             {stockVal}
                           </span>
                           {p.product_type === 'virtual' && (
-                            <span className="px-1.5 py-0.5 text-[9px] font-bold rounded-md bg-purple-100 text-purple-700 border border-purple-200 uppercase tracking-wider">
+                            <span className="px-1.5 py-0.5 text-[9px] font-bold rounded-md bg-purple-500/20 text-purple-300 border border-purple-500/30 uppercase tracking-wider">
                               Combo ({p.combo_items?.length || 0})
                             </span>
                           )}
@@ -532,45 +532,45 @@ export const PurchasesPage: React.FC = () => {
                             <img src={resolvedImg} alt={p.name} className="w-12 h-12 object-contain rounded-lg" />
                           ) : p.product_type === 'virtual' ? (
                             <>
-                              <Layers className="w-11 h-11 text-purple-400 stroke-[1.3] group-hover:text-purple-600 transition-colors" />
-                              <span className="text-[10px] font-mono font-bold text-purple-500 mt-0.5">KIT</span>
+                              <Layers className="w-11 h-11 text-purple-400 stroke-[1.3] group-hover:text-purple-300 transition-colors" />
+                              <span className="text-[10px] font-mono font-bold text-purple-400 mt-0.5">KIT</span>
                             </>
                           ) : (
                             <>
-                              <svg className="w-11 h-11 text-slate-300 group-hover:text-blue-500 transition-colors stroke-[1.4]" viewBox="0 0 48 48" fill="none" stroke="currentColor">
+                              <svg className="w-11 h-11 text-slate-600 group-hover:text-cyan-400 transition-colors stroke-[1.4]" viewBox="0 0 48 48" fill="none" stroke="currentColor">
                                 <path d="M24 6 L40 15 L40 33 L24 42 L8 33 L8 15 Z" strokeLinejoin="round" />
                                 <path d="M24 6 L24 24 L40 15" strokeLinejoin="round" />
                                 <path d="M24 24 L8 15" strokeLinejoin="round" />
                                 <path d="M24 24 L24 42" strokeLinejoin="round" />
                               </svg>
-                              <span className="text-[10px] font-mono font-bold text-slate-400 mt-0.5">GE</span>
+                              <span className="text-[10px] font-mono font-bold text-slate-500 mt-0.5">GE</span>
                             </>
                           )}
                         </div>
 
                         {/* Price Badge on Top-Right */}
                         <div className="absolute top-3 right-3">
-                          <span className="px-2.5 py-0.5 rounded-lg bg-[#0d28a6] text-white font-mono font-bold text-[11px] shadow-xs">
+                          <span className="px-2 py-0.5 rounded-lg bg-cyan-500/15 text-cyan-400 border border-cyan-500/30 font-mono font-bold text-[11px]">
                             ${costVal.toFixed(2)}
                           </span>
                         </div>
 
                         {/* Bottom Product Info */}
-                        <div className="pt-2 border-t border-slate-100">
-                          <div className="text-[10px] font-mono text-slate-400 uppercase tracking-wider truncate">
+                        <div className="pt-2 border-t border-slate-800/80">
+                          <div className="text-[10px] font-mono text-slate-500 uppercase tracking-wider truncate">
                             {p.sku || `SKU-${p.id.slice(0, 6)}`}
                           </div>
-                          <div className="text-xs font-bold text-slate-900 line-clamp-1 leading-snug mt-0.5">
+                          <div className="text-xs font-bold text-slate-100 line-clamp-1 leading-snug mt-0.5">
                             {p.name}
                           </div>
                           {p.product_type === 'virtual' && p.combo_items && p.combo_items.length > 0 && (
-                            <div className="text-[9px] text-purple-600 font-medium truncate mt-0.5" title={p.combo_items.map(c => `${c.quantity}x ${c.product_name}`).join(', ')}>
+                            <div className="text-[9px] text-purple-400 font-medium truncate mt-0.5" title={p.combo_items.map(c => `${c.quantity}x ${c.product_name}`).join(', ')}>
                               Receta: {p.combo_items.map(c => `${c.quantity}x ${c.product_name}`).join(', ')}
                             </div>
                           )}
                           <div className="mt-1">
-                            <div className="text-[9px] font-semibold text-slate-400 uppercase tracking-wider">VES</div>
-                            <div className="text-xs font-bold text-[#0d28a6] font-mono leading-none">Bs {costBs.toFixed(2)}</div>
+                            <div className="text-[9px] font-semibold text-slate-500 uppercase tracking-wider">VES</div>
+                            <div className="text-xs font-bold text-emerald-400 font-mono leading-none">Bs {costBs.toFixed(2)}</div>
                           </div>
                         </div>
                       </div>
@@ -582,10 +582,10 @@ export const PurchasesPage: React.FC = () => {
 
             {/* Catalog List View */}
             {catalogView === 'list' && (
-              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-                <div className="divide-y divide-slate-100">
+              <div className="glass-panel rounded-2xl border border-slate-800 overflow-hidden">
+                <div className="divide-y divide-slate-800/80">
                   {filteredCatalogProducts.length === 0 ? (
-                    <div className="py-12 text-center text-slate-400 text-xs">
+                    <div className="py-12 text-center text-slate-500 text-xs">
                       No hay productos que coincidan.
                     </div>
                   ) : (
@@ -596,27 +596,27 @@ export const PurchasesPage: React.FC = () => {
                         <div
                           key={p.id}
                           onClick={() => handleAddItemToCart(p.id)}
-                          className="p-3 sm:px-4 sm:py-3 flex items-center justify-between hover:bg-slate-50/80 cursor-pointer transition-colors"
+                          className="p-3 sm:px-4 sm:py-3 flex items-center justify-between hover:bg-slate-900/60 cursor-pointer transition-colors"
                         >
                           <div className="flex items-center gap-3 min-w-0">
-                            <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center shrink-0 text-slate-400">
+                            <div className="w-10 h-10 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center shrink-0 text-slate-400">
                               <Package className="w-5 h-5 stroke-[1.5]" />
                             </div>
                             <div className="min-w-0">
-                              <div className="text-xs font-bold text-slate-800 truncate">{p.name}</div>
+                              <div className="text-xs font-bold text-slate-100 truncate">{p.name}</div>
                               <div className="text-[10px] font-mono text-slate-400">
-                                SKU: {p.sku || p.id} • Stock: <strong className="text-blue-700">{p.current_stock ?? 100}</strong>
+                                SKU: {p.sku || p.id} • Stock: <strong className="text-cyan-400">{p.current_stock ?? 100}</strong>
                               </div>
                             </div>
                           </div>
                           <div className="flex items-center gap-3 shrink-0">
                             <div className="text-right">
-                              <div className="text-xs font-bold font-mono text-[#1a36b4]">${costVal.toFixed(2)}</div>
-                              <div className="text-[10px] font-mono text-slate-500">Bs {costBs.toFixed(2)}</div>
+                              <div className="text-xs font-bold font-mono text-cyan-400">${costVal.toFixed(2)}</div>
+                              <div className="text-[10px] font-mono text-slate-400">Bs {costBs.toFixed(2)}</div>
                             </div>
                             <button
                               type="button"
-                              className="px-2.5 py-1 rounded-lg bg-[#1a36b4] text-white text-[11px] font-bold"
+                              className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-600 text-white text-[11px] font-bold"
                             >
                               + Agregar
                             </button>
@@ -632,16 +632,16 @@ export const PurchasesPage: React.FC = () => {
 
           {/* RIGHT COLUMN: SIDEBAR 'ENTRADA DE LOTE' (DESKTOP) */}
           <div className="w-full lg:w-80 xl:w-96 shrink-0 space-y-4">
-            <div className="bg-white text-slate-900 border border-slate-200/90 rounded-3xl p-4 sm:p-5 shadow-xl space-y-4">
+            <div className="glass-panel text-slate-100 border border-slate-800 rounded-3xl p-4 sm:p-5 shadow-xl space-y-4">
               
               {/* Header Box */}
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-[#0d28a6] flex items-center justify-center text-white shadow-sm">
+                  <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center text-white shadow-sm">
                     <Package className="w-5 h-5" />
                   </div>
                   <div>
-                    <h4 className="text-xs font-black tracking-wider text-slate-900 uppercase">
+                    <h4 className="text-xs font-black tracking-wider text-slate-100 uppercase">
                       ENTRADA DE LOTE
                     </h4>
                     <span className="text-[11px] text-slate-400 font-medium">
@@ -654,7 +654,7 @@ export const PurchasesPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setShowExpandedModal(true)}
-                  className="px-3 py-1.5 rounded-xl bg-[#0d28a6] hover:bg-blue-800 text-white font-bold text-xs flex items-center gap-1 shadow-sm transition-all"
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-400 border border-slate-700 font-bold text-xs flex items-center gap-1 shadow-sm transition-all"
                 >
                   <Maximize2 className="w-3.5 h-3.5" />
                   <span>Desplegar</span>
@@ -671,7 +671,7 @@ export const PurchasesPage: React.FC = () => {
                   <select
                     value={selectedSupplierId}
                     onChange={e => setSelectedSupplierId(e.target.value)}
-                    className="w-full bg-slate-50/70 border border-slate-200/90 rounded-xl pl-9 pr-8 py-2.5 text-xs text-slate-800 font-semibold focus:outline-none focus:border-[#0d28a6] transition-colors appearance-none cursor-pointer"
+                    className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-8 py-2.5 text-xs text-slate-100 font-semibold focus:outline-none focus:border-cyan-500 transition-colors appearance-none cursor-pointer"
                   >
                     <option value="">Seleccionar Proveedor...</option>
                     {suppliers.map(s => (
@@ -689,24 +689,24 @@ export const PurchasesPage: React.FC = () => {
                 </div>
                 <div className="max-h-64 overflow-y-auto space-y-2 pr-0.5">
                   {cartItems.length === 0 ? (
-                    <div className="text-center py-8 px-3 text-slate-400 text-xs bg-slate-50/50 rounded-2xl border border-dashed border-slate-200">
+                    <div className="text-center py-8 px-3 text-slate-500 text-xs bg-slate-900/50 rounded-2xl border border-dashed border-slate-800">
                       No hay productos añadidos al lote. Haz clic en las tarjetas del catálogo.
                     </div>
                   ) : (
                     cartItems.map((item, idx) => (
-                      <div key={idx} className="p-3 rounded-xl border border-slate-200/90 bg-white shadow-xs space-y-1">
+                      <div key={idx} className="p-3 rounded-xl border border-slate-800 bg-slate-900/70 space-y-1">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-slate-900 truncate">
+                          <span className="text-xs font-bold text-slate-100 truncate">
                             {item.product_name}
                           </span>
                           <div className="flex items-center gap-1.5 shrink-0">
-                            <span className="text-xs font-black text-[#0d28a6] font-mono">
+                            <span className="text-xs font-black text-cyan-400 font-mono">
                               ${item.total_usd.toFixed(2)}
                             </span>
                             <button
                               type="button"
                               onClick={() => handleRemoveCartItem(idx)}
-                              className="text-slate-400 hover:text-rose-500 p-0.5 rounded transition-colors"
+                              className="text-slate-500 hover:text-rose-400 p-0.5 rounded transition-colors"
                               title="Eliminar de la entrada"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -723,13 +723,13 @@ export const PurchasesPage: React.FC = () => {
               </div>
 
               {/* Sidebar Totals Summary */}
-              <div className="pt-3 border-t border-slate-100">
+              <div className="pt-3 border-t border-slate-800">
                 <div className="grid grid-cols-2 gap-2 items-center mb-3.5">
                   <div>
                     <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                       TOTAL USD
                     </div>
-                    <div className="text-xl font-black text-slate-900 font-mono">
+                    <div className="text-xl font-black text-slate-100 font-mono">
                       ${totalCartUSD.toFixed(2)}
                     </div>
                   </div>
@@ -738,7 +738,7 @@ export const PurchasesPage: React.FC = () => {
                     <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                       MONEDA LOCAL
                     </div>
-                    <div className="mt-1 inline-block px-3 py-1 rounded-lg bg-[#0d28a6] text-white font-mono font-bold text-xs shadow-xs">
+                    <div className="mt-1 inline-block px-3 py-1 rounded-lg bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-mono font-bold text-xs">
                       BS {totalCartBs.toLocaleString('es-VE', { minimumFractionDigits: 2 })}
                     </div>
                   </div>
@@ -749,7 +749,7 @@ export const PurchasesPage: React.FC = () => {
                   <button
                     type="button"
                     onClick={() => setShowExpandedModal(true)}
-                    className="w-full py-2.5 rounded-xl border border-blue-500 text-blue-600 hover:bg-blue-50 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all"
+                    className="w-full py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-cyan-400 hover:bg-slate-800 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all"
                   >
                     <Maximize2 className="w-3.5 h-3.5" />
                     <span>DESPLEGAR TABLA COMPLETA</span>
@@ -759,7 +759,7 @@ export const PurchasesPage: React.FC = () => {
                     type="button"
                     onClick={() => setShowLiquidationModal(true)}
                     disabled={cartItems.length === 0}
-                    className="w-full py-3.5 rounded-xl bg-[#7a88d6] hover:bg-[#6c7bc9] text-white font-bold text-xs uppercase tracking-wider shadow-md shadow-indigo-300/30 transition-all active:scale-[0.99] disabled:opacity-50"
+                    className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-xs uppercase tracking-wider shadow-lg shadow-cyan-500/20 transition-all active:scale-[0.99] disabled:opacity-40"
                   >
                     LIQUIDAR INGRESO
                   </button>
@@ -774,13 +774,13 @@ export const PurchasesPage: React.FC = () => {
           MOBILE FLOATING BOTTOM BAR (ACCESO RÁPIDO A ENTRADA DE LOTE)
       ======================================================== */}
       {activeTab === 'create' && cartItems.length > 0 && (
-        <div className="lg:hidden fixed bottom-[58px] left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 px-4 py-3 flex items-center justify-between shadow-2xl">
+        <div className="lg:hidden fixed bottom-[58px] left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-md border-t border-slate-800 px-4 py-3 flex items-center justify-between shadow-2xl">
           <div>
-            <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+            <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
               {cartItems.length} producto{cartItems.length === 1 ? '' : 's'} en lote
             </div>
-            <div className="text-base font-black text-slate-900 font-mono">
-              ${totalCartUSD.toFixed(2)} <span className="text-xs text-blue-700 font-bold">USD</span>
+            <div className="text-base font-black text-slate-100 font-mono">
+              ${totalCartUSD.toFixed(2)} <span className="text-xs text-cyan-400 font-bold">USD</span>
             </div>
           </div>
 
@@ -788,14 +788,14 @@ export const PurchasesPage: React.FC = () => {
             <button
               type="button"
               onClick={() => setShowExpandedModal(true)}
-              className="px-3 py-2 rounded-xl bg-slate-100 text-slate-700 font-bold text-xs border border-slate-200"
+              className="px-3 py-2 rounded-xl bg-slate-900 text-slate-200 font-bold text-xs border border-slate-700"
             >
               Tabla
             </button>
             <button
               type="button"
               onClick={() => setShowLiquidationModal(true)}
-              className="px-4 py-2 rounded-xl bg-[#7a88d6] text-white font-bold text-xs shadow-md shadow-indigo-300/30"
+              className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-bold text-xs shadow-md shadow-cyan-500/20"
             >
               Liquidar Ingreso
             </button>
@@ -804,31 +804,31 @@ export const PurchasesPage: React.FC = () => {
       )}
 
       {/* ========================================================
-          MODAL: ENTRADA DE LOTE (VISTA EXPANDIDA) - IMAGEN 2
+          MODAL: ENTRADA DE LOTE (VISTA EXPANDIDA)
       ======================================================== */}
       {showExpandedModal && (
-        <div className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
-          <div className="bg-white text-slate-900 rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95">
+        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
+          <div className="glass-panel text-slate-100 rounded-2xl shadow-2xl border border-slate-800 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden animate-in fade-in zoom-in-95">
             
             {/* Modal Header */}
-            <div className="p-4 sm:p-5 border-b border-slate-200/80 flex items-center justify-between bg-white shrink-0">
+            <div className="p-4 sm:p-5 border-b border-slate-800 flex items-center justify-between bg-slate-900/60 shrink-0">
               <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-[#0d28a6] flex items-center justify-center text-white shadow-sm">
+                <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center text-white shadow-sm">
                   <Package className="w-4 h-4" />
                 </div>
-                <h3 className="text-sm sm:text-base font-black text-slate-900 tracking-wide uppercase">
+                <h3 className="text-sm sm:text-base font-black text-slate-100 tracking-wide uppercase">
                   ENTRADA DE LOTE (VISTA EXPANDIDA)
                 </h3>
               </div>
 
               <div className="flex items-center gap-2 sm:gap-3">
-                <span className="px-2.5 py-1 rounded-lg border border-slate-200 text-xs font-mono font-bold text-slate-600 bg-slate-50">
+                <span className="px-2.5 py-1 rounded-lg border border-slate-700 text-xs font-mono font-bold text-cyan-400 bg-slate-900">
                   Ref: {todayRefCode}
                 </span>
                 <button
                   type="button"
                   onClick={() => setShowExpandedModal(false)}
-                  className="p-1 rounded-lg text-slate-400 hover:text-slate-700 transition-colors"
+                  className="p-1 rounded-lg text-slate-400 hover:text-slate-100 transition-colors"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -840,7 +840,7 @@ export const PurchasesPage: React.FC = () => {
               
               {/* Proveedor / Origen Selector Box */}
               <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
+                <label className="block text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
                   PROVEEDOR / ORIGEN
                 </label>
                 <div className="relative">
@@ -848,7 +848,7 @@ export const PurchasesPage: React.FC = () => {
                   <select
                     value={selectedSupplierId}
                     onChange={e => setSelectedSupplierId(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-800 font-semibold focus:outline-none focus:border-[#1a36b4]"
+                    className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-3 py-2.5 text-xs text-slate-100 font-semibold focus:outline-none focus:border-cyan-500"
                   >
                     <option value="">Seleccionar Proveedor u Origen...</option>
                     {suppliers.map(s => (
@@ -859,9 +859,9 @@ export const PurchasesPage: React.FC = () => {
               </div>
 
               {/* Items Table (Desktop & Tablet) */}
-              <div className="hidden md:block border border-slate-200 rounded-2xl overflow-hidden bg-white">
+              <div className="hidden md:block border border-slate-800 rounded-2xl overflow-hidden bg-slate-900/50">
                 <table className="w-full text-left text-xs">
-                  <thead className="bg-slate-50/80 text-[11px] font-black text-slate-600 uppercase border-b border-slate-200">
+                  <thead className="bg-slate-900/90 text-[11px] font-black text-slate-400 uppercase border-b border-slate-800">
                     <tr>
                       <th className="p-3.5">PRODUCTO</th>
                       <th className="p-3.5 text-center">LOTES</th>
@@ -872,22 +872,22 @@ export const PurchasesPage: React.FC = () => {
                       <th className="p-3.5 text-right"></th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-slate-800/80">
                     {cartItems.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="text-center py-10 text-slate-400 text-xs">
+                        <td colSpan={7} className="text-center py-10 text-slate-500 text-xs">
                           No hay productos en el lote todavía.
                         </td>
                       </tr>
                     ) : (
                       cartItems.map((item, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50/60">
+                        <tr key={idx} className="hover:bg-slate-900/60">
                           {/* Producto */}
                           <td className="p-3.5">
-                            <div className="font-bold text-slate-900 text-xs">{item.product_name}</div>
+                            <div className="font-bold text-slate-100 text-xs">{item.product_name}</div>
                             <div className="flex items-center gap-2 mt-0.5">
-                              <span className="text-[10px] font-mono text-slate-400">SKU: {item.product_sku}</span>
-                              <span className="text-[10px] font-semibold text-blue-700">
+                              <span className="text-[10px] font-mono text-slate-500">SKU: {item.product_sku}</span>
+                              <span className="text-[10px] font-semibold text-cyan-400">
                                 Costo Anterior: ${(item.previous_cost_usd ?? item.cost_usd).toFixed(2)}
                               </span>
                             </div>
@@ -895,25 +895,25 @@ export const PurchasesPage: React.FC = () => {
 
                           {/* Lotes */}
                           <td className="p-3.5 text-center">
-                            <div className="inline-flex items-center gap-1 border border-blue-600/80 rounded-lg px-2 py-1 bg-white">
-                              <span className="text-[11px] font-bold text-blue-700">Lx</span>
+                            <div className="inline-flex items-center gap-1 border border-cyan-500/40 rounded-lg px-2 py-1 bg-slate-900">
+                              <span className="text-[11px] font-bold text-cyan-400">Lx</span>
                               <input
                                 type="number"
                                 min="1"
                                 value={item.lot_count || 1}
                                 onChange={e => handleUpdateCartItemLotCount(idx, parseInt(e.target.value) || 1)}
-                                className="w-7 text-center font-bold text-xs text-blue-900 focus:outline-none"
+                                className="w-7 text-center font-bold text-xs text-slate-100 bg-transparent focus:outline-none"
                               />
                             </div>
                           </td>
 
                           {/* Cantidad Stepper */}
                           <td className="p-3.5 text-center">
-                            <div className="inline-flex items-center border border-slate-200 rounded-lg overflow-hidden bg-slate-50">
+                            <div className="inline-flex items-center border border-slate-700 rounded-lg overflow-hidden bg-slate-900">
                               <button
                                 type="button"
                                 onClick={() => handleUpdateCartItemQty(idx, item.quantity - 1)}
-                                className="px-2.5 py-1 text-slate-500 hover:bg-slate-200 font-bold"
+                                className="px-2.5 py-1 text-slate-400 hover:bg-slate-800 hover:text-white font-bold"
                               >
                                 -
                               </button>
@@ -922,12 +922,12 @@ export const PurchasesPage: React.FC = () => {
                                 min="1"
                                 value={item.quantity}
                                 onChange={e => handleUpdateCartItemQty(idx, parseFloat(e.target.value) || 1)}
-                                className="w-10 text-center font-bold text-xs bg-transparent focus:outline-none"
+                                className="w-10 text-center font-bold text-xs text-slate-100 bg-transparent focus:outline-none"
                               />
                               <button
                                 type="button"
                                 onClick={() => handleUpdateCartItemQty(idx, item.quantity + 1)}
-                                className="px-2.5 py-1 text-slate-500 hover:bg-slate-200 font-bold"
+                                className="px-2.5 py-1 text-slate-400 hover:bg-slate-800 hover:text-white font-bold"
                               >
                                 +
                               </button>
@@ -936,34 +936,34 @@ export const PurchasesPage: React.FC = () => {
 
                           {/* Costo USD ($) */}
                           <td className="p-3.5 text-center">
-                            <div className="inline-flex items-center gap-1 border border-slate-200 rounded-lg px-2.5 py-1 bg-white">
+                            <div className="inline-flex items-center gap-1 border border-slate-700 rounded-lg px-2.5 py-1 bg-slate-900">
                               <span className="text-slate-400 font-mono">$</span>
                               <input
                                 type="number"
                                 step="0.01"
                                 value={item.cost_usd}
                                 onChange={e => handleUpdateCartItemCostUSD(idx, parseFloat(e.target.value) || 0)}
-                                className="w-16 font-mono font-bold text-xs text-slate-800 text-center focus:outline-none"
+                                className="w-16 font-mono font-bold text-xs text-slate-100 text-center bg-transparent focus:outline-none"
                               />
                             </div>
                           </td>
 
                           {/* Costo Bs (BS) */}
                           <td className="p-3.5 text-center">
-                            <div className="inline-flex items-center gap-1 border border-emerald-400/80 rounded-lg px-2.5 py-1 bg-emerald-50/40">
-                              <span className="text-emerald-600 font-bold text-[10px]">Bs</span>
+                            <div className="inline-flex items-center gap-1 border border-emerald-500/40 rounded-lg px-2.5 py-1 bg-emerald-500/10">
+                              <span className="text-emerald-400 font-bold text-[10px]">Bs</span>
                               <input
                                 type="number"
                                 step="0.01"
                                 value={item.cost_bs}
                                 onChange={e => handleUpdateCartItemCostBs(idx, parseFloat(e.target.value) || 0)}
-                                className="w-20 font-mono font-bold text-xs text-emerald-800 text-center bg-transparent focus:outline-none"
+                                className="w-20 font-mono font-bold text-xs text-emerald-300 text-center bg-transparent focus:outline-none"
                               />
                             </div>
                           </td>
 
                           {/* Total USD */}
-                          <td className="p-3.5 text-right font-black font-mono text-xs text-slate-900">
+                          <td className="p-3.5 text-right font-black font-mono text-xs text-cyan-400">
                             ${item.total_usd.toFixed(2)}
                           </td>
 
@@ -972,7 +972,7 @@ export const PurchasesPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => handleRemoveCartItem(idx)}
-                              className="text-slate-400 hover:text-rose-500 p-1 rounded"
+                              className="text-slate-500 hover:text-rose-400 p-1 rounded"
                             >
                               <Trash2 className="w-4 h-4" />
                             </button>
@@ -987,16 +987,16 @@ export const PurchasesPage: React.FC = () => {
               {/* Items Card List on Mobile (Touch Responsive) */}
               <div className="md:hidden space-y-3">
                 {cartItems.map((item, idx) => (
-                  <div key={idx} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/60 space-y-2.5">
+                  <div key={idx} className="p-3.5 rounded-xl border border-slate-800 bg-slate-900/70 space-y-2.5">
                     <div className="flex items-start justify-between">
                       <div>
-                        <div className="text-xs font-bold text-slate-900">{item.product_name}</div>
+                        <div className="text-xs font-bold text-slate-100">{item.product_name}</div>
                         <div className="text-[10px] font-mono text-slate-400">SKU: {item.product_sku}</div>
                       </div>
                       <button
                         type="button"
                         onClick={() => handleRemoveCartItem(idx)}
-                        className="text-slate-400 hover:text-rose-500 p-1"
+                        className="text-slate-500 hover:text-rose-400 p-1"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -1004,12 +1004,12 @@ export const PurchasesPage: React.FC = () => {
 
                     <div className="grid grid-cols-2 gap-2 text-xs">
                       <div>
-                        <label className="text-[10px] font-bold text-slate-500">Cantidad:</label>
-                        <div className="flex items-center border border-slate-200 rounded-lg bg-white mt-0.5">
+                        <label className="text-[10px] font-bold text-slate-400">Cantidad:</label>
+                        <div className="flex items-center border border-slate-700 rounded-lg bg-slate-900 mt-0.5">
                           <button
                             type="button"
                             onClick={() => handleUpdateCartItemQty(idx, item.quantity - 1)}
-                            className="px-3 py-1 font-bold text-slate-600"
+                            className="px-3 py-1 font-bold text-slate-300"
                           >
                             -
                           </button>
@@ -1018,12 +1018,12 @@ export const PurchasesPage: React.FC = () => {
                             min="1"
                             value={item.quantity}
                             onChange={e => handleUpdateCartItemQty(idx, parseFloat(e.target.value) || 1)}
-                            className="w-full text-center font-bold text-xs"
+                            className="w-full text-center font-bold text-xs text-slate-100 bg-transparent"
                           />
                           <button
                             type="button"
                             onClick={() => handleUpdateCartItemQty(idx, item.quantity + 1)}
-                            className="px-3 py-1 font-bold text-slate-600"
+                            className="px-3 py-1 font-bold text-slate-300"
                           >
                             +
                           </button>
@@ -1031,20 +1031,20 @@ export const PurchasesPage: React.FC = () => {
                       </div>
 
                       <div>
-                        <label className="text-[10px] font-bold text-slate-500">Costo ($ USD):</label>
+                        <label className="text-[10px] font-bold text-slate-400">Costo ($ USD):</label>
                         <input
                           type="number"
                           step="0.01"
                           value={item.cost_usd}
                           onChange={e => handleUpdateCartItemCostUSD(idx, parseFloat(e.target.value) || 0)}
-                          className="w-full border border-slate-200 rounded-lg p-1.5 font-mono font-bold text-xs bg-white mt-0.5"
+                          className="w-full border border-slate-700 rounded-lg p-1.5 font-mono font-bold text-xs text-slate-100 bg-slate-900 mt-0.5"
                         />
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-between pt-2 border-t border-slate-200/60">
-                      <span className="text-[11px] text-slate-500">Subtotal:</span>
-                      <span className="text-sm font-black text-[#1a36b4] font-mono">${item.total_usd.toFixed(2)}</span>
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-800">
+                      <span className="text-[11px] text-slate-400">Subtotal:</span>
+                      <span className="text-sm font-black text-cyan-400 font-mono">${item.total_usd.toFixed(2)}</span>
                     </div>
                   </div>
                 ))}
@@ -1052,12 +1052,12 @@ export const PurchasesPage: React.FC = () => {
             </div>
 
             {/* Modal Footer (Totales e Inversión de Lote) */}
-            <div className="p-4 sm:p-5 border-t border-slate-200 bg-white shrink-0 space-y-3">
+            <div className="p-4 sm:p-5 border-t border-slate-800 bg-slate-900/60 shrink-0 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
                   INVERSIÓN LOTE
                 </span>
-                <span className="text-sm font-bold font-mono text-slate-800">
+                <span className="text-sm font-bold font-mono text-slate-200">
                   ${totalCartUSD.toFixed(2)}
                 </span>
               </div>
@@ -1067,7 +1067,7 @@ export const PurchasesPage: React.FC = () => {
                   <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                     TOTAL USD
                   </div>
-                  <div className="text-xl sm:text-2xl font-black text-slate-900 font-mono">
+                  <div className="text-xl sm:text-2xl font-black text-slate-100 font-mono">
                     ${totalCartUSD.toFixed(2)}
                   </div>
                 </div>
@@ -1076,7 +1076,7 @@ export const PurchasesPage: React.FC = () => {
                   <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-1">
                     TOTAL BS (MONEDA LOCAL)
                   </div>
-                  <div className="inline-block px-3 py-1.5 rounded-xl bg-[#0d28a6] text-white font-mono font-bold text-xs sm:text-sm shadow-xs">
+                  <div className="inline-block px-3 py-1.5 rounded-xl bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-mono font-bold text-xs sm:text-sm">
                     Bs {totalCartBs.toLocaleString('es-VE', { minimumFractionDigits: 2 })}
                   </div>
                 </div>
@@ -1089,7 +1089,7 @@ export const PurchasesPage: React.FC = () => {
                   setShowLiquidationModal(true);
                 }}
                 disabled={cartItems.length === 0}
-                className="w-full py-3.5 rounded-xl bg-[#7a88d6] hover:bg-[#6c7bc9] text-white font-bold text-xs sm:text-sm tracking-wider uppercase transition-all shadow-md shadow-indigo-300/30 disabled:opacity-50"
+                className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-xs sm:text-sm tracking-wider uppercase transition-all shadow-lg shadow-cyan-500/20 disabled:opacity-40"
               >
                 LIQUIDAR RECEPCIÓN DE INGRESO
               </button>
