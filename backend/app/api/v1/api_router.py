@@ -3848,6 +3848,39 @@ async def upload_product_image_by_id_endpoint(
 
     return upload_res
 
+@api_router.post("/pos/sync/media/upload")
+async def pos_sync_media_upload(
+    product_id: str = Form(...),
+    image_id: Optional[str] = Form(None),
+    business_id: Optional[str] = Form(None),
+    file: UploadFile = File(...),
+    db: AsyncSession = Depends(get_db)
+):
+    """Recibe una imagen desde Xion-POS, la optimiza a WebP en Supabase Storage y actualiza el producto."""
+    verify_system_operational()
+    biz_id = business_id or "biz-25735853bd36"
+
+    res = await db.execute(select(ProductModel).where(ProductModel.id == product_id))
+    prod = res.scalar_one_or_none()
+    old_url = prod.image_url if prod else None
+
+    upload_res = await process_and_upload_image(
+        file=file,
+        tenant_id=biz_id,
+        category="products",
+        is_public=True,
+        file_id=image_id,
+        old_file_key=old_url
+    )
+
+    if prod:
+        prod.image_url = upload_res["image_url"]
+        prod.updated_at = datetime.utcnow()
+        await db.commit()
+        await db.refresh(prod)
+
+    return upload_res
+
 @api_router.put("/inventory/products/{product_id}")
 async def update_product(
     product_id: str,
@@ -6979,12 +7012,21 @@ async def pos_push_sync(
 
     # 2. Ingesta de Productos creados en POS
     products = payload.get("products", [])
+    pending_product_uuids = []
     for p in products:
         pid = p.get("id") or str(uuid.uuid4())
         price_val = float(p.get("sale_price") or p.get("price_usd") or 0.0)
         cost_val = float(p.get("cost_price") or p.get("cost_usd") or 0.0)
         stock_val = float(p.get("current_stock") or p.get("cached_stock_quantity") or 0.0)
         try:
+            # Validar category_id contra PostgreSQL para evitar IntegrityError (FK)
+            raw_cat_id = p.get("category_id")
+            valid_cat_id = None
+            if raw_cat_id:
+                res_cat = await db.execute(select(CategoryModel.id).where(CategoryModel.id == raw_cat_id))
+                if res_cat.scalar_one_or_none():
+                    valid_cat_id = raw_cat_id
+
             res_p = await db.execute(select(ProductModel).where(ProductModel.id == pid))
             prod = res_p.scalar_one_or_none()
             if not prod and p.get("sku"):
@@ -6996,9 +7038,29 @@ async def pos_push_sync(
 
             if prod:
                 prod.name = p.get("name") or prod.name
-                prod.description = p.get("description") or prod.description
+                prod.description = p.get("description") if p.get("description") is not None else prod.description
                 prod.cost_price = cost_val if cost_val > 0 else prod.cost_price
                 prod.sale_price = price_val if price_val > 0 else prod.sale_price
+                if p.get("wholesale_price_usd") is not None or p.get("wholesale_price") is not None:
+                    prod.wholesale_price = float(p.get("wholesale_price_usd") or p.get("wholesale_price") or 0.0)
+                if p.get("package_quantity") is not None:
+                    prod.package_quantity = int(p.get("package_quantity") or 1)
+                if p.get("min_stock_alert") is not None:
+                    prod.min_stock_alert = float(p.get("min_stock_alert") or 5.0)
+                if p.get("product_type"):
+                    prod.product_type = str(p.get("product_type"))
+                if p.get("tax_type"):
+                    prod.tax_type = str(p.get("tax_type"))
+                if p.get("unit_measure"):
+                    prod.unit_measure = str(p.get("unit_measure"))
+                if p.get("is_active") is not None:
+                    prod.is_active = bool(p.get("is_active"))
+                if p.get("image_url"):
+                    prod.image_url = p.get("image_url")
+                if valid_cat_id:
+                    prod.category_id = valid_cat_id
+                prod.current_stock = stock_val
+                prod.cached_stock_quantity = stock_val
                 if p.get("barcode"):
                     prod.barcode = p.get("barcode")
                 prod.updated_at = datetime.utcnow()
@@ -7006,7 +7068,7 @@ async def pos_push_sync(
                 prod = ProductModel(
                     id=pid,
                     business_id=biz_id,
-                    category_id=p.get("category_id"),
+                    category_id=valid_cat_id,
                     category=p.get("category") or "General",
                     barcode=p.get("barcode"),
                     sku=p.get("sku") or pid,
@@ -7019,6 +7081,8 @@ async def pos_push_sync(
                     product_type=str(p.get("product_type") or "physical"),
                     tax_type=str(p.get("tax_type") or "vat"),
                     unit_measure=str(p.get("unit_measure") or "UND"),
+                    current_stock=stock_val,
+                    cached_stock_quantity=stock_val,
                     min_stock_alert=float(p.get("min_stock_alert") or 5.0),
                     image_url=p.get("image_url"),
                     is_active=p.get("is_active", True),
@@ -7045,13 +7109,14 @@ async def pos_push_sync(
                     "tax_rate": 16.0,
                     "is_active": True,
                 })
-            synced_product_uuids.append(pid)
+            pending_product_uuids.append(pid)
         except Exception as p_err:
             logger.error(f"[PUSH] Error ingesta producto {pid}: {p_err}")
 
     if products:
         try:
             await db.commit()
+            synced_product_uuids.extend(pending_product_uuids)
         except Exception as p_commit_err:
             logger.error(f"[PUSH] Error commit productos: {p_commit_err}")
             await db.rollback()
