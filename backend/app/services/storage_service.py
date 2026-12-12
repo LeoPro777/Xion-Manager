@@ -25,8 +25,25 @@ class SupabaseStorageService:
     def client(self):
         """Lazy-loaded official Supabase client."""
         if self._supabase_client is None:
-            url = settings.SUPABASE_URL
-            key = settings.SUPABASE_SERVICE_ROLE_KEY or settings.SUPABASE_KEY
+            raw_url = settings.SUPABASE_URL or os.environ.get("SUPABASE_URL") or ""
+            url = raw_url.strip().strip('"').strip("'")
+
+            # Priorizar claves JWT service_role (evitar fallback silencioso a sb_publishable_... que falla con Invalid Compact JWS)
+            candidate_keys = [
+                settings.SUPABASE_SERVICE_ROLE_KEY,
+                os.environ.get("SUPABASE_SERVICE_ROLE_KEY"),
+                os.environ.get("SUPABASE_SERVICE_KEY"),
+                settings.SUPABASE_KEY,
+                os.environ.get("SUPABASE_KEY"),
+            ]
+            cleaned_keys = [
+                str(k).strip().strip('"').strip("'")
+                for k in candidate_keys
+                if k and str(k).strip().strip('"').strip("'")
+            ]
+            # Elegir primero una clave JWT válida (formato header.payload.signature empezando por eyJ)
+            jwt_key = next((k for k in cleaned_keys if k.startswith("eyJ") and k.count(".") == 2), None)
+            key = jwt_key or (cleaned_keys[0] if cleaned_keys else "")
 
             if not url or not key:
                 logger.warning(
@@ -34,6 +51,19 @@ class SupabaseStorageService:
                     "Running in simulated/mock storage mode for local development."
                 )
                 return None
+
+            if not (key.startswith("eyJ") and key.count(".") == 2):
+                logger.error(
+                    f"Supabase Storage key inválida (prefijo '{key[:14]}...'). "
+                    "SUPABASE_SERVICE_ROLE_KEY debe ser el JWT 'service_role' (empieza por 'eyJ...') sin comillas."
+                )
+                raise HTTPException(
+                    status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                    detail=(
+                        "Configuración inválida en servidor: SUPABASE_SERVICE_ROLE_KEY debe ser la clave JWT "
+                        "'service_role' (empieza por 'eyJ...', sin comillas ni espacios), no la clave 'sb_publishable_'."
+                    )
+                )
 
             try:
                 from supabase import create_client, Client
