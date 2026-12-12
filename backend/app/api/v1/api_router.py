@@ -4444,14 +4444,34 @@ async def list_purchases(
         purchases_rows = res.scalars().all()
 
         results = []
+        branch_cache: Dict[str, str] = {}
         for p in purchases_rows:
-            i_cnt = await db.execute(select(func.count(PurchaseItemModel.id)).where(PurchaseItemModel.purchase_id == p.id))
-            item_count = i_cnt.scalar() or 0
+            i_res = await db.execute(select(PurchaseItemModel).where(PurchaseItemModel.purchase_id == p.id))
+            p_items_rows = i_res.scalars().all()
+            items_list = [{
+                "id": it.id,
+                "product_id": it.product_id,
+                "product_name": it.product_name or "Producto",
+                "quantity": float(it.quantity),
+                "unit_cost_usd": float(it.unit_cost_usd or it.cost_usd or 0.0),
+                "cost_usd": float(it.unit_cost_usd or it.cost_usd or 0.0),
+                "cost_bs": float(it.cost_bs or 0.0),
+                "total_cost_usd": float(it.total_cost_usd or it.total_usd or 0.0),
+                "total_usd": float(it.total_cost_usd or it.total_usd or 0.0),
+                "lot_number": it.lot_number
+            } for it in p_items_rows]
+
+            br_name = branch_cache.get(p.branch_id)
+            if br_name is None and p.branch_id:
+                br_res = await db.execute(select(BranchModel.name).where(BranchModel.id == p.branch_id))
+                br_name = br_res.scalar_one_or_none() or "Sucursal Principal"
+                branch_cache[p.branch_id] = br_name
 
             results.append({
                 "id": p.id,
                 "business_id": p.business_id,
                 "branch_id": p.branch_id,
+                "branch_name": br_name or "Sucursal Principal",
                 "supplier_id": p.supplier_id,
                 "supplier_name": p.supplier_name,
                 "supplier_rif": p.supplier_rif or "J-00000000-0",
@@ -4466,7 +4486,8 @@ async def list_purchases(
                 "pending_amount_usd": float(p.pending_amount_usd or 0.0),
                 "credit_days": p.credit_days or 0,
                 "notes": p.notes or "",
-                "items_count": item_count,
+                "items_count": len(items_list),
+                "items": items_list,
                 "created_at": p.created_at.isoformat() if p.created_at else None
             })
         if results:
@@ -4571,8 +4592,10 @@ async def create_purchase(
         b_exists = False
         if branch_id:
             b_val = await db.execute(select(BranchModel).where(BranchModel.id == branch_id))
-            if b_val.scalar_one_or_none():
+            found_br = b_val.scalar_one_or_none()
+            if found_br:
                 b_exists = True
+                biz_id = found_br.business_id
         if not b_exists:
             b_chk = await db.execute(select(BranchModel).where(BranchModel.business_id == biz_id).order_by(BranchModel.created_at.asc()))
             br = b_chk.scalars().first()
@@ -4610,12 +4633,15 @@ async def create_purchase(
         else:
             pay_status = "pending"
 
-    # Proveedor en PostgreSQL
+    # Proveedor en PostgreSQL (validar FK antes de insertar)
     supplier_obj = None
+    valid_supplier_id = None
     if payload.supplier_id:
         try:
             s_chk = await db.execute(select(SupplierModel).where(SupplierModel.id == payload.supplier_id))
             supplier_obj = s_chk.scalar_one_or_none()
+            if supplier_obj:
+                valid_supplier_id = supplier_obj.id
         except Exception:
             pass
 
@@ -4624,7 +4650,7 @@ async def create_purchase(
         id=pur_id,
         business_id=biz_id,
         branch_id=branch_id,
-        supplier_id=payload.supplier_id,
+        supplier_id=valid_supplier_id,
         supplier_name=supplier_obj.name if supplier_obj else (payload.supplier_name or "Proveedor"),
         supplier_rif=supplier_obj.rif if supplier_obj else (payload.supplier_rif or "J-00000000-0"),
         invoice_number=inv_num,
@@ -4648,18 +4674,21 @@ async def create_purchase(
     # 2. Procesar ítems, stock y Kardex
     items_record_list = []
     for it in payload.items:
-        u_cost = float(it.unit_cost_usd or it.cost_usd or 0.0)
-        t_cost = float(it.total_cost_usd or it.total_usd or (u_cost * it.quantity))
+        u_cost = float(it.unit_cost_usd if it.unit_cost_usd is not None else (it.cost_usd or 0.0))
+        c_bs = float(it.cost_bs if it.cost_bs is not None else round(u_cost * rate, 4))
+        t_cost = float(it.total_cost_usd if it.total_cost_usd is not None else (it.total_usd if it.total_usd is not None else round(u_cost * it.quantity, 2)))
         p_name = it.product_name or "Producto"
+        pi_id = f"pi-{uuid.uuid4().hex[:10]}"
 
         pi_item = PurchaseItemModel(
-            id=f"pi-{uuid.uuid4().hex[:10]}",
+            id=pi_id,
             purchase_id=pur_id,
             product_id=it.product_id,
             product_name=p_name,
             quantity=it.quantity,
             unit_cost_usd=u_cost,
             cost_usd=u_cost,
+            cost_bs=c_bs,
             total_cost_usd=t_cost,
             total_usd=t_cost,
             lot_number=it.lot_number
@@ -4667,11 +4696,13 @@ async def create_purchase(
         db.add(pi_item)
 
         items_record_list.append({
+            "id": pi_id,
             "product_id": it.product_id,
             "product_name": p_name,
             "quantity": it.quantity,
             "unit_cost_usd": u_cost,
             "cost_usd": u_cost,
+            "cost_bs": c_bs,
             "total_cost_usd": t_cost,
             "total_usd": t_cost,
             "lot_number": it.lot_number
@@ -6491,7 +6522,10 @@ async def pos_sync_bootstrap(
 
     # 6. Catálogo de productos para POS filtrados por business_id
     pos_products = []
-    prod_query = select(ProductModel).where(ProductModel.is_active == True)
+    prod_query = select(ProductModel).where(
+        ProductModel.is_active == True,
+        ProductModel.deleted_at.is_(None)
+    )
     if resolved_biz_id:
         prod_query = prod_query.where(ProductModel.business_id == resolved_biz_id)
     prod_res = await db.execute(prod_query)
@@ -6499,11 +6533,17 @@ async def pos_sync_bootstrap(
 
     if not db_prods and resolved_biz_id:
         # Fallback si aún no hay productos migrados con este business_id específico
-        prod_fallback = await db.execute(select(ProductModel).where(ProductModel.is_active == True))
+        prod_fallback = await db.execute(select(ProductModel).where(
+            ProductModel.is_active == True,
+            ProductModel.deleted_at.is_(None)
+        ))
         db_prods = prod_fallback.scalars().all()
 
     for p in db_prods:
         p_price_usd = float(p.sale_price or 0.0)
+        p_cost_usd = float(p.cost_price or 0.0)
+        p_wholesale_usd = float(p.wholesale_price or 0.0)
+        p_stock_real = float(p.current_stock if p.current_stock is not None else (p.cached_stock_quantity or 0.0))
         p_price_bs = round(p_price_usd * store_rate, 2)
         p_tax_type = p.tax_type or "vat"
         pos_products.append({
@@ -6516,13 +6556,19 @@ async def pos_sync_bootstrap(
             "category": p.category or "General",
             "category_id": p.category_id,
             "price_usd": p_price_usd,
+            "sale_price": p_price_usd,
             "price_bs": p_price_bs,
-            "cost_price": float(p.cost_price or 0.0),
-            "wholesale_price": float(p.wholesale_price or 0.0),
+            "cost_price": p_cost_usd,
+            "cost_usd": p_cost_usd,
+            "wholesale_price": p_wholesale_usd,
+            "wholesale_price_usd": p_wholesale_usd,
+            "package_quantity": int(p.package_quantity or 1),
+            "product_type": p.product_type or "physical",
             "tax_type": p_tax_type,
             "tax_rate": tax_rate if p_tax_type in ("vat", "iva") else 0.0,
             "unit_measure": p.unit_measure or "UND",
-            "current_stock": 100.0,
+            "current_stock": p_stock_real,
+            "cached_stock_quantity": p_stock_real,
             "min_stock_alert": float(p.min_stock_alert or 5.0),
             "image_url": p.image_url or "",
             "image_id": extract_image_id(p.image_url) or "",
@@ -6650,6 +6696,75 @@ async def pos_sync_bootstrap(
             if c.get("business_id") == resolved_biz_id and not c.get("deleted_at") and c.get("is_active", True)
         ]
 
+    # 9. Proveedores del negocio
+    pos_suppliers = []
+    try:
+        s_res = await db.execute(
+            select(SupplierModel).where(SupplierModel.business_id == resolved_biz_id, SupplierModel.deleted_at == None)
+        )
+        for s in s_res.scalars().all():
+            pos_suppliers.append({
+                "id": s.id,
+                "name": s.name,
+                "rif": s.rif or s.identification_number,
+                "identification_type": s.identification_type or "RIF",
+                "identification_number": s.rif or s.identification_number or "J-00000000-0",
+                "email": s.email,
+                "phone": s.phone,
+                "address": s.address,
+                "category": s.category or "Varios",
+                "payment_terms": s.payment_terms,
+                "payment_terms_days": s.payment_terms_days or 15,
+                "current_balance_usd": float(s.current_balance_usd or 0.0),
+                "is_active": s.is_active
+            })
+    except Exception as e:
+        logger.error(f"[BOOTSTRAP] Error consultando proveedores: {e}")
+
+    # 10. Compras de la sucursal
+    pos_purchases = []
+    try:
+        pur_q = select(PurchaseModel).where(PurchaseModel.business_id == resolved_biz_id)
+        if resolved_branch_id:
+            pur_q = pur_q.where(PurchaseModel.branch_id == resolved_branch_id)
+        pur_q = pur_q.order_by(PurchaseModel.created_at.desc()).limit(100)
+        pur_res = await db.execute(pur_q)
+        for pur in pur_res.scalars().all():
+            pi_res = await db.execute(select(PurchaseItemModel).where(PurchaseItemModel.purchase_id == pur.id))
+            pi_items = [{
+                "id": it.id,
+                "product_id": it.product_id,
+                "product_name": it.product_name or "Producto",
+                "quantity": float(it.quantity),
+                "unit_cost_usd": float(it.unit_cost_usd or it.cost_usd or 0.0),
+                "cost_usd": float(it.unit_cost_usd or it.cost_usd or 0.0),
+                "total_cost_usd": float(it.total_cost_usd or it.total_usd or 0.0),
+                "total_usd": float(it.total_cost_usd or it.total_usd or 0.0),
+                "lot_number": it.lot_number
+            } for it in pi_res.scalars().all()]
+            pos_purchases.append({
+                "id": pur.id,
+                "business_id": pur.business_id,
+                "branch_id": pur.branch_id,
+                "supplier_id": pur.supplier_id,
+                "supplier_name": pur.supplier_name,
+                "supplier_rif": pur.supplier_rif,
+                "invoice_number": pur.invoice_number,
+                "total_amount_usd": float(pur.total_amount_usd or 0.0),
+                "total_amount_bs": float(pur.total_amount_bs or 0.0),
+                "exchange_rate": float(pur.exchange_rate or 1.0),
+                "payment_type": pur.payment_type or "cash",
+                "payment_status": pur.payment_status or "paid",
+                "paid_amount_usd": float(pur.paid_amount_usd or 0.0),
+                "pending_amount_usd": float(pur.pending_amount_usd or 0.0),
+                "credit_days": pur.credit_days or 0,
+                "notes": pur.notes,
+                "created_at": pur.created_at.isoformat() if pur.created_at else None,
+                "items": pi_items
+            })
+    except Exception as e:
+        logger.error(f"[BOOTSTRAP] Error consultando compras: {e}")
+
     return {
         "status": "BOOTSTRAP_SUCCESS",
         "server_timestamp": datetime.utcnow().isoformat(),
@@ -6686,7 +6801,9 @@ async def pos_sync_bootstrap(
         "categories": categories_db,
         "products": pos_products,
         "operators": operators,
-        "clients": pos_clients
+        "clients": pos_clients,
+        "suppliers": pos_suppliers,
+        "purchases": pos_purchases
     }
 
 
@@ -6809,6 +6926,7 @@ async def pos_sync_delta(
             )
         res_p = await db.execute(stmt_p)
         for p in res_p.scalars().all():
+            stock_real = float(p.current_stock if p.current_stock is not None else (p.cached_stock_quantity or 0.0))
             delta_products.append({
                 "id": p.id,
                 "sku": p.sku,
@@ -6819,7 +6937,15 @@ async def pos_sync_delta(
                 "cost_price": float(p.cost_price or 0.0),
                 "price_usd": float(p.sale_price or 0.0),
                 "cost_usd": float(p.cost_price or 0.0),
-                "current_stock": 0.0,
+                "wholesale_price": float(p.wholesale_price or 0.0),
+                "wholesale_price_usd": float(p.wholesale_price or 0.0),
+                "package_quantity": int(p.package_quantity or 1),
+                "min_stock_alert": float(p.min_stock_alert or 5.0),
+                "product_type": p.product_type or "physical",
+                "tax_type": p.tax_type or "vat",
+                "unit_measure": p.unit_measure or "UND",
+                "current_stock": stock_real,
+                "cached_stock_quantity": stock_real,
                 "image_url": p.image_url or "",
                 "image_id": extract_image_id(p.image_url) or "",
                 "thumb_url": resolve_variant_url(p.image_url, "thumb") or "",
@@ -6845,14 +6971,76 @@ async def pos_sync_delta(
             delta_suppliers.append({
                 "id": s.id,
                 "name": s.name,
-                "rif": s.rif,
-                "identification_number": s.rif,
+                "rif": s.rif or s.identification_number,
+                "identification_type": s.identification_type or "RIF",
+                "identification_number": s.rif or s.identification_number or "J-00000000-0",
+                "email": s.email,
+                "phone": s.phone,
+                "address": s.address,
+                "category": s.category or "Varios",
                 "payment_terms": s.payment_terms,
+                "payment_terms_days": s.payment_terms_days or 15,
                 "current_balance_usd": float(s.current_balance_usd or 0.0),
                 "is_active": s.is_active and (s.deleted_at is None)
             })
     except Exception as e:
         logger.error(f"[DELTA] Error consultando proveedores: {e}")
+
+    # Compras de la sucursal
+    delta_purchases = []
+    try:
+        resolved_delta_br = branch_id or claims.get("branch_id")
+        if resolved_delta_br:
+            br_chk = await db.execute(select(BranchModel.id).where(BranchModel.id == resolved_delta_br))
+            if not br_chk.scalar_one_or_none():
+                resolved_delta_br = None
+        stmt_pur = select(PurchaseModel).where(PurchaseModel.business_id == resolved_biz_id)
+        if resolved_delta_br:
+            stmt_pur = stmt_pur.where(PurchaseModel.branch_id == resolved_delta_br)
+        if since_dt:
+            stmt_pur = stmt_pur.where(
+                or_(
+                    PurchaseModel.updated_at >= since_dt,
+                    PurchaseModel.created_at >= since_dt
+                )
+            )
+        stmt_pur = stmt_pur.order_by(PurchaseModel.created_at.desc()).limit(100)
+        res_pur = await db.execute(stmt_pur)
+        for pur in res_pur.scalars().all():
+            pi_res = await db.execute(select(PurchaseItemModel).where(PurchaseItemModel.purchase_id == pur.id))
+            pi_items = [{
+                "id": it.id,
+                "product_id": it.product_id,
+                "product_name": it.product_name or "Producto",
+                "quantity": float(it.quantity),
+                "unit_cost_usd": float(it.unit_cost_usd or it.cost_usd or 0.0),
+                "cost_usd": float(it.unit_cost_usd or it.cost_usd or 0.0),
+                "total_cost_usd": float(it.total_cost_usd or it.total_usd or 0.0),
+                "total_usd": float(it.total_cost_usd or it.total_usd or 0.0),
+                "lot_number": it.lot_number
+            } for it in pi_res.scalars().all()]
+            delta_purchases.append({
+                "id": pur.id,
+                "business_id": pur.business_id,
+                "branch_id": pur.branch_id,
+                "supplier_id": pur.supplier_id,
+                "supplier_name": pur.supplier_name,
+                "supplier_rif": pur.supplier_rif,
+                "invoice_number": pur.invoice_number,
+                "total_amount_usd": float(pur.total_amount_usd or 0.0),
+                "total_amount_bs": float(pur.total_amount_bs or 0.0),
+                "exchange_rate": float(pur.exchange_rate or 1.0),
+                "payment_type": pur.payment_type or "cash",
+                "payment_status": pur.payment_status or "paid",
+                "paid_amount_usd": float(pur.paid_amount_usd or 0.0),
+                "pending_amount_usd": float(pur.pending_amount_usd or 0.0),
+                "credit_days": pur.credit_days or 0,
+                "notes": pur.notes,
+                "created_at": pur.created_at.isoformat() if pur.created_at else None,
+                "items": pi_items
+            })
+    except Exception as e:
+        logger.error(f"[DELTA] Error consultando compras: {e}")
 
     return {
         "status": "DELTA_SUCCESS",
@@ -6866,6 +7054,7 @@ async def pos_sync_delta(
         },
         "products_updated": delta_products,
         "suppliers": delta_suppliers,
+        "purchases": delta_purchases,
         "clients": delta_clients,
     }
 
@@ -6875,33 +7064,70 @@ async def pos_sync_delta(
 async def pos_push_sync(
     request: Request,
     payload: dict = Body(...),
+    authorization: Optional[str] = Header(None),
+    x_device_token: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Sincronización bidireccional offline-first desde Xion POS:
-    - Ingesta atómica de clientes creados offline.
-    - Ingesta de productos y catálogo registrados en terminal.
-    - Ingesta de compras y movimientos de inventario.
-    - Ingesta de ventas y desglose de pagos multi-moneda.
-    - Idempotencia: previene duplicados por sale_uuid y confirma synced_uuids.
+    Sincronización bidireccional offline-first desde Xion POS (Arquitectura basada en Eventos / Kardex):
+    - Resuelve business_id y branch_id de forma segura (Device Token -> Headers -> Payload -> BD).
+    - Ingesta atómica de clientes, catálogo de productos (sin sobreescribir stock existente), proveedores.
+    - Ingesta idempotente de compras con recálculo de costo promedio ponderado, stock y Kardex IN (PURCHASE).
+    - Ingesta de movimientos de inventario (mermas/ajustes) deduplicando PURCHASE/SALE para evitar doble conteo.
+    - Ingesta idempotente de ventas con descuento real de stock en PostgreSQL (incluyendo combos) y Kardex OUT (SALE).
+    - Devuelve synced_uuids y recalculated_stock autoritativo para convergencia inmediata en POS.
     """
     verify_system_operational()
-    biz_id = payload.get("business_id") or "biz-25735853bd36"
-    cr_id = payload.get("cash_register_id")
+
+    # Resolver business_id y branch_id desde Token / Headers / Payload
+    token_str = x_device_token or authorization
+    claims: Dict[str, Any] = {}
+    if token_str:
+        clean_tok = token_str.replace("Bearer ", "").strip()
+        claims = decode_access_token(clean_tok) or {}
+
+    biz_id = x_business_id or claims.get("business_id") or payload.get("business_id")
+    if biz_id:
+        res_biz_chk = await db.execute(select(BusinessModel.id).where(BusinessModel.id == biz_id))
+        if not res_biz_chk.scalar_one_or_none():
+            biz_id = None
+    if not biz_id:
+        res_biz_any = await db.execute(
+            select(BusinessModel.id)
+            .where(~BusinessModel.tax_id.like("J-TMP-%"), ~BusinessModel.tax_id.like("TMP-%"))
+            .order_by(BusinessModel.created_at.desc())
+            .limit(1)
+        )
+        biz_id = res_biz_any.scalar_one_or_none() or "biz-25735853bd36"
+
+    cr_id = claims.get("cash_register_id") or payload.get("cash_register_id")
+    terminal_id = str(payload.get("terminal_id") or payload.get("device_id") or cr_id or "POS-01")[:64]
     now_iso = datetime.utcnow().isoformat()
 
-    # Resolver branch_id real en la base de datos
-    branch_id = payload.get("branch_id")
-    if not branch_id or branch_id == "br-main":
-        res_br = await db.execute(select(BranchModel.id).where(BranchModel.business_id == biz_id).limit(1))
-        real_br = res_br.scalar_one_or_none()
-        branch_id = real_br or "br-e5379c25"
+    # Validar y resolver branch_id real en PostgreSQL (evita IntegrityError FK)
+    branch_id = claims.get("branch_id") or payload.get("branch_id")
+    valid_branch_id = None
+    if branch_id and branch_id != "br-main":
+        res_br_chk = await db.execute(select(BranchModel.id).where(BranchModel.id == branch_id))
+        valid_branch_id = res_br_chk.scalar_one_or_none()
+    if not valid_branch_id:
+        res_br = await db.execute(
+            select(BranchModel.id).where(BranchModel.business_id == biz_id).order_by(BranchModel.created_at.asc()).limit(1)
+        )
+        valid_branch_id = res_br.scalar_one_or_none()
+    if not valid_branch_id:
+        res_br_any = await db.execute(select(BranchModel.id).order_by(BranchModel.created_at.asc()).limit(1))
+        valid_branch_id = res_br_any.scalar_one_or_none() or "br-e5379c25"
+    branch_id = valid_branch_id
 
     synced_client_uuids: List[str] = []
+    synced_supplier_uuids: List[str] = []
     synced_product_uuids: List[str] = []
     synced_sale_uuids: List[str] = []
     synced_purchase_uuids: List[str] = []
     synced_inventory_uuids: List[str] = []
+    recalculated_stock: Dict[str, float] = {}
 
     # 1. Ingesta de Clientes creados offline en el POS
     clients = payload.get("clients", [])
@@ -7012,6 +7238,12 @@ async def pos_push_sync(
 
     # 2. Ingesta de Productos creados en POS
     products = payload.get("products", [])
+    purchased_pids_in_batch = {
+        str(it.get("product_id"))
+        for pur in payload.get("purchases", [])
+        for it in pur.get("items", [])
+        if it.get("product_id")
+    }
     pending_product_uuids = []
     for p in products:
         pid = p.get("id") or str(uuid.uuid4())
@@ -7039,7 +7271,8 @@ async def pos_push_sync(
             if prod:
                 prod.name = p.get("name") or prod.name
                 prod.description = p.get("description") if p.get("description") is not None else prod.description
-                prod.cost_price = cost_val if cost_val > 0 else prod.cost_price
+                if cost_val > 0 and prod.id not in purchased_pids_in_batch:
+                    prod.cost_price = cost_val
                 prod.sale_price = price_val if price_val > 0 else prod.sale_price
                 if p.get("wholesale_price_usd") is not None or p.get("wholesale_price") is not None:
                     prod.wholesale_price = float(p.get("wholesale_price_usd") or p.get("wholesale_price") or 0.0)
@@ -7059,11 +7292,13 @@ async def pos_push_sync(
                     prod.image_url = p.get("image_url")
                 if valid_cat_id:
                     prod.category_id = valid_cat_id
-                prod.current_stock = stock_val
-                prod.cached_stock_quantity = stock_val
+                # NOTA: No sobrescribir prod.current_stock en productos ya existentes.
+                # El stock se recalcula exclusivamente por eventos transaccionales (Compras, Ventas, Mermas, Ajustes)
+                # para evitar doble conteo y condiciones de carrera multi-caja.
                 if p.get("barcode"):
                     prod.barcode = p.get("barcode")
                 prod.updated_at = datetime.utcnow()
+                recalculated_stock[prod.id] = float(prod.current_stock or 0.0)
             else:
                 prod = ProductModel(
                     id=pid,
@@ -7090,13 +7325,13 @@ async def pos_push_sync(
                     updated_at=datetime.utcnow()
                 )
                 db.add(prod)
+                recalculated_stock[pid] = stock_val
 
             existing_inv = next((ip for ip in inventory_db if ip.get("id") == pid or ip.get("sku") == p.get("sku")), None)
             if existing_inv:
                 existing_inv["name"] = p.get("name") or existing_inv.get("name")
                 existing_inv["sale_price"] = price_val
                 existing_inv["cost_price"] = cost_val
-                existing_inv["current_stock"] = stock_val
             else:
                 inventory_db.append({
                     "id": pid,
@@ -7121,58 +7356,329 @@ async def pos_push_sync(
             logger.error(f"[PUSH] Error commit productos: {p_commit_err}")
             await db.rollback()
 
-    # 3. Ingesta de Compras
+    # 2b. Ingesta de Proveedores creados o actualizados en POS
+    suppliers_in = payload.get("suppliers", [])
+    pending_supplier_uuids: List[str] = []
+    for s in suppliers_in:
+        sid = s.get("id") or str(uuid.uuid4())
+        rif_val = s.get("rif") or s.get("identification_number") or "J-00000000-0"
+        try:
+            res_s = await db.execute(select(SupplierModel).where(SupplierModel.id == sid))
+            sup_m = res_s.scalar_one_or_none()
+            if not sup_m and rif_val:
+                res_s = await db.execute(select(SupplierModel).where(
+                    SupplierModel.business_id == biz_id,
+                    or_(SupplierModel.rif == rif_val, SupplierModel.identification_number == rif_val)
+                ))
+                sup_m = res_s.scalar_one_or_none()
+
+            is_act_s = bool(s.get("is_active", True)) and (s.get("deleted_at") is None)
+            if sup_m:
+                sup_m.name = s.get("name") or sup_m.name
+                sup_m.rif = rif_val
+                sup_m.identification_number = rif_val
+                sup_m.email = s.get("email") if s.get("email") is not None else sup_m.email
+                sup_m.phone = s.get("phone") if s.get("phone") is not None else sup_m.phone
+                sup_m.address = s.get("address") if s.get("address") is not None else sup_m.address
+                sup_m.category = s.get("category") or sup_m.category
+                sup_m.payment_terms = s.get("payment_terms") if s.get("payment_terms") is not None else sup_m.payment_terms
+                sup_m.is_active = is_act_s
+                sup_m.deleted_at = None if is_act_s else datetime.utcnow()
+                sup_m.updated_at = datetime.utcnow()
+            else:
+                sup_m = SupplierModel(
+                    id=sid,
+                    business_id=biz_id,
+                    name=s.get("name") or "Proveedor POS",
+                    identification_type=s.get("identification_type") or "RIF",
+                    rif=rif_val,
+                    identification_number=rif_val,
+                    email=s.get("email"),
+                    phone=s.get("phone"),
+                    address=s.get("address"),
+                    category=s.get("category") or "Varios",
+                    payment_terms=s.get("payment_terms"),
+                    payment_terms_days=int(s.get("payment_terms_days") or 15),
+                    current_balance_usd=float(s.get("current_balance_usd") or 0.0),
+                    is_active=is_act_s,
+                    deleted_at=None if is_act_s else datetime.utcnow(),
+                    created_at=datetime.utcnow(),
+                    updated_at=datetime.utcnow()
+                )
+                db.add(sup_m)
+            pending_supplier_uuids.append(sid)
+        except Exception as s_err:
+            logger.error(f"[PUSH] Error ingesta proveedor {sid}: {s_err}")
+
+    if suppliers_in:
+        try:
+            await db.commit()
+            synced_supplier_uuids.extend(pending_supplier_uuids)
+        except Exception as s_commit_err:
+            logger.error(f"[PUSH] Error commit proveedores: {s_commit_err}")
+            await db.rollback()
+
+    # 3. Ingesta de Compras (Idempotente + Recálculo de Stock + Kardex + CxP)
     purchases = payload.get("purchases", [])
     for pur in purchases:
         pur_id = pur.get("id") or str(uuid.uuid4())
         try:
             res_pur = await db.execute(select(PurchaseModel).where(PurchaseModel.id == pur_id))
-            if not res_pur.scalar_one_or_none():
-                db_pur = PurchaseModel(
-                    id=pur_id,
+            existing_pur = res_pur.scalar_one_or_none()
+            ex_rate = float(pur.get("exchange_rate") or 1.0)
+            total_usd = float(pur.get("total_amount_usd") or 0.0)
+            pay_type = str(pur.get("payment_type") or "cash").lower()
+            paid_usd = float(pur.get("paid_amount_usd") if pur.get("paid_amount_usd") is not None else (total_usd if pay_type == "cash" else 0.0))
+            pending_usd = float(pur.get("pending_amount_usd") if pur.get("pending_amount_usd") is not None else max(0.0, total_usd - paid_usd))
+            pay_status = pur.get("payment_status") or ("paid" if pending_usd <= 0.001 else ("partial" if paid_usd > 0 else "pending"))
+
+            if existing_pur:
+                # Si la compra ya existe, solo sincronizar avances de pago/abonos sin duplicar stock
+                if paid_usd > float(existing_pur.paid_amount_usd or 0.0) + 0.001:
+                    existing_pur.paid_amount_usd = min(float(existing_pur.total_amount_usd or total_usd), paid_usd)
+                    existing_pur.pending_amount_usd = max(0.0, float(existing_pur.total_amount_usd or total_usd) - float(existing_pur.paid_amount_usd))
+                    existing_pur.payment_status = "paid" if existing_pur.pending_amount_usd <= 0.001 else "partial"
+                    existing_pur.updated_at = datetime.utcnow()
+                    await db.commit()
+                synced_purchase_uuids.append(pur_id)
+                continue
+
+            # Resolver branch_id válido en PostgreSQL
+            pur_branch_id = pur.get("branch_id") or branch_id
+            if pur_branch_id:
+                res_br_p = await db.execute(select(BranchModel.id).where(BranchModel.id == pur_branch_id))
+                if not res_br_p.scalar_one_or_none():
+                    pur_branch_id = branch_id
+
+            # Validar supplier_id contra PostgreSQL para evitar IntegrityError (FK)
+            raw_sup_id = pur.get("supplier_id")
+            valid_sup_id = None
+            sup_obj_p = None
+            if raw_sup_id:
+                res_sup = await db.execute(select(SupplierModel).where(SupplierModel.id == raw_sup_id))
+                sup_obj_p = res_sup.scalar_one_or_none()
+                if sup_obj_p:
+                    valid_sup_id = sup_obj_p.id
+            if not valid_sup_id and pur.get("supplier_rif"):
+                res_sup_r = await db.execute(select(SupplierModel).where(
+                    SupplierModel.business_id == biz_id,
+                    or_(SupplierModel.rif == pur.get("supplier_rif"), SupplierModel.identification_number == pur.get("supplier_rif"))
+                ))
+                sup_obj_p = res_sup_r.scalar_one_or_none()
+                if sup_obj_p:
+                    valid_sup_id = sup_obj_p.id
+
+            db_pur = PurchaseModel(
+                id=pur_id,
+                business_id=biz_id,
+                branch_id=pur_branch_id,
+                supplier_id=valid_sup_id,
+                supplier_name=sup_obj_p.name if sup_obj_p else (pur.get("supplier_name") or "Proveedor POS"),
+                supplier_rif=sup_obj_p.rif if sup_obj_p else (pur.get("supplier_rif") or "J-00000000-0"),
+                invoice_number=pur.get("invoice_number") or f"FAC-{pur_id[:8].upper()}",
+                total_amount_usd=total_usd,
+                total_amount_bs=float(pur.get("total_amount_bs") or (total_usd * ex_rate)),
+                exchange_rate=ex_rate,
+                payment_type=pay_type,
+                payment_status=pay_status,
+                paid_amount_usd=paid_usd,
+                pending_amount_usd=pending_usd,
+                credit_days=int(pur.get("credit_days") or 0),
+                notes=pur.get("notes"),
+                is_synced=True,
+                created_at=datetime.utcnow(),
+                updated_at=datetime.utcnow()
+            )
+            db.add(db_pur)
+            await db.flush()
+
+            for p_it in pur.get("items", []):
+                it_pid = p_it.get("product_id")
+                it_sku = p_it.get("product_sku")
+                it_qty = float(p_it.get("quantity") or 0.0)
+                it_cost = float(p_it.get("unit_cost_usd") if p_it.get("unit_cost_usd") is not None else (p_it.get("cost_usd") or 0.0))
+                it_cost_bs = float(p_it.get("cost_bs") if p_it.get("cost_bs") is not None else round(it_cost * ex_rate, 4))
+                it_total = float(p_it.get("total_cost_usd") if p_it.get("total_cost_usd") is not None else (p_it.get("total_usd") if p_it.get("total_usd") is not None else round(it_qty * it_cost, 2)))
+                if not it_pid and not it_sku:
+                    continue
+
+                # Resolver ProductModel por ID o fallback por SKU
+                prod_m = None
+                if it_pid:
+                    res_prod = await db.execute(select(ProductModel).where(ProductModel.id == it_pid))
+                    prod_m = res_prod.scalar_one_or_none()
+                if not prod_m and it_sku:
+                    res_prod_sku = await db.execute(select(ProductModel).where(
+                        ProductModel.business_id == biz_id,
+                        ProductModel.sku == it_sku
+                    ))
+                    prod_m = res_prod_sku.scalar_one_or_none()
+
+                resolved_pid = prod_m.id if prod_m else (it_pid or it_sku)
+
+                db_p_item = PurchaseItemModel(
+                    id=p_it.get("id") or str(uuid.uuid4()),
+                    purchase_id=pur_id,
+                    product_id=resolved_pid,
+                    product_name=p_it.get("product_name") or (prod_m.name if prod_m else "Producto"),
+                    quantity=it_qty,
+                    unit_cost_usd=it_cost,
+                    cost_usd=it_cost,
+                    cost_bs=it_cost_bs,
+                    total_cost_usd=it_total,
+                    total_usd=it_total,
+                    lot_number=p_it.get("lot_number")
+                )
+                db.add(db_p_item)
+
+                # Recalcular stock y costo promedio ponderado en ProductModel + Kardex IN
+                if prod_m:
+                    old_st = float(prod_m.current_stock or 0.0)
+                    tot_st = old_st + it_qty
+                    if tot_st > 0 and it_cost > 0:
+                        old_c = float(prod_m.cost_price or 0.0)
+                        prod_m.cost_price = round(((old_st * old_c) + (it_qty * it_cost)) / tot_st, 4)
+                    prod_m.current_stock = tot_st
+                    prod_m.cached_stock_quantity = tot_st
+                    prod_m.version = (prod_m.version or 1) + 1
+                    prod_m.updated_at = datetime.utcnow()
+                    recalculated_stock[prod_m.id] = tot_st
+
+                    # Si es combo virtual, sumar existencias a sus componentes físicos
+                    if prod_m.product_type == "virtual":
+                        comp_res = await db.execute(
+                            select(ProductCompositionModel).where(ProductCompositionModel.parent_id == prod_m.id)
+                        )
+                        for comp in comp_res.scalars().all():
+                            c_chk = await db.execute(select(ProductModel).where(ProductModel.id == comp.child_id))
+                            child_p = c_chk.scalar_one_or_none()
+                            if child_p:
+                                added_qty = float(comp.quantity_required or 1.0) * it_qty
+                                child_p.current_stock = float(child_p.current_stock or 0.0) + added_qty
+                                child_p.cached_stock_quantity = child_p.current_stock
+                                child_p.version = (child_p.version or 1) + 1
+                                child_p.updated_at = datetime.utcnow()
+                                recalculated_stock[child_p.id] = float(child_p.current_stock)
+                                db.add(InventoryTransactionModel(
+                                    id=f"kdx-{uuid.uuid4().hex[:10]}",
+                                    business_id=biz_id,
+                                    branch_id=pur_branch_id,
+                                    product_id=child_p.id,
+                                    tx_type="IN",
+                                    reason="COMBO_PACK",
+                                    quantity=added_qty,
+                                    unit_cost_usd=float(child_p.cost_price or 0.0),
+                                    total_cost_usd=float(child_p.cost_price or 0.0) * added_qty,
+                                    reference_id=pur_id,
+                                    terminal_id=terminal_id,
+                                    is_synced=True,
+                                    created_at=datetime.utcnow()
+                                ))
+
+                for mem_p in inventory_db:
+                    if mem_p.get("id") == resolved_pid or mem_p.get("product_id") == resolved_pid:
+                        mem_p["current_stock"] = float(mem_p.get("current_stock", 0.0)) + it_qty
+                        if it_cost > 0:
+                            mem_p["cost_price"] = it_cost
+                        break
+
+                db.add(InventoryTransactionModel(
+                    id=f"kdx-{uuid.uuid4().hex[:10]}",
                     business_id=biz_id,
-                    branch_id=branch_id,
-                    supplier_id=pur.get("supplier_id"),
-                    invoice_number=pur.get("invoice_number"),
-                    total_amount_usd=float(pur.get("total_amount_usd") or 0.0),
-                    total_amount_bs=float(pur.get("total_amount_bs") or 0.0),
-                    exchange_rate=float(pur.get("exchange_rate") or 1.0),
-                    payment_status=pur.get("payment_status") or "paid",
-                    notes=pur.get("notes"),
+                    branch_id=pur_branch_id,
+                    product_id=resolved_pid,
+                    tx_type="IN",
+                    reason="PURCHASE",
+                    quantity=it_qty,
+                    unit_cost_usd=it_cost,
+                    total_cost_usd=it_total,
+                    reference_id=pur_id,
+                    terminal_id=terminal_id,
                     is_synced=True,
                     created_at=datetime.utcnow()
-                )
-                db.add(db_pur)
-                await db.commit()
+                ))
+
+            # Asentar CxP si es a crédito
+            if pay_type == "credit" and pending_usd > 0 and sup_obj_p:
+                sup_obj_p.current_balance_usd = round(float(sup_obj_p.current_balance_usd or 0.0) + pending_usd, 2)
+                sup_obj_p.updated_at = datetime.utcnow()
+                db.add(SupplierPayablesLedgerModel(
+                    id=f"cxp-{uuid.uuid4().hex[:10]}",
+                    supplier_id=sup_obj_p.id,
+                    purchase_id=pur_id,
+                    tx_type="CHARGE",
+                    amount_usd=pending_usd,
+                    exchange_rate=ex_rate,
+                    reference=db_pur.invoice_number,
+                    notes=f"Compra POS a crédito #{db_pur.invoice_number}",
+                    version=1,
+                    created_at=datetime.utcnow()
+                ))
+
+            await db.commit()
             synced_purchase_uuids.append(pur_id)
         except Exception as pur_err:
-            logger.error(f"[PUSH] Error ingesta compra {pur_id}: {pur_err}")
+            logger.error(f"[PUSH] Error ingesta compra {pur_id}: {pur_err}", exc_info=True)
+            await db.rollback()
 
-    # 4. Ingesta de Movimientos de Inventario (Mermas / Ajustes)
+    # 4. Ingesta de Movimientos de Inventario (Solo Mermas / Ajustes / Devoluciones — Deduplica PURCHASE y SALE)
     movements = payload.get("inventory_movements", [])
     for inv in movements:
         inv_id = inv.get("id") or str(uuid.uuid4())
+        reason_upper = str(inv.get("reason") or "MANUAL_ADJUSTMENT").upper()
+        type_upper = str(inv.get("type") or "").upper()
+
+        # Evitar doble conteo: PURCHASE y SALE ya ajustan stock atómicamente en #3 y #5
+        if reason_upper in ("PURCHASE", "SALE") or "PURCHASE" in type_upper or "SALE" in type_upper:
+            synced_inventory_uuids.append(inv_id)
+            continue
+
         try:
             res_inv = await db.execute(select(InventoryTransactionModel).where(InventoryTransactionModel.id == inv_id))
             if not res_inv.scalar_one_or_none():
+                tx_type = "OUT" if "OUT" in type_upper else "IN"
+                qty_val = float(inv.get("quantity") or 0.0)
+                u_cost_val = float(inv.get("unit_cost_usd") or 0.0)
+                prod_id_val = inv.get("product_id") or "prod-unk"
+
                 db_inv = InventoryTransactionModel(
                     id=inv_id,
                     business_id=biz_id,
                     branch_id=branch_id,
-                    product_id=inv.get("product_id") or "prod-unk",
-                    transaction_type="OUT" if "OUT" in str(inv.get("type", "")).upper() else "IN",
-                    quantity=float(inv.get("quantity") or 0.0),
-                    unit_cost_usd=float(inv.get("unit_cost_usd") or 0.0),
-                    reference_id=inv.get("reason"),
-                    notes=inv.get("notes"),
+                    product_id=prod_id_val,
+                    tx_type=tx_type,
+                    reason=reason_upper,
+                    quantity=qty_val,
+                    unit_cost_usd=u_cost_val,
+                    total_cost_usd=float(inv.get("total_cost_usd") or (qty_val * u_cost_val)),
+                    reference_id=inv.get("reference_id"),
+                    terminal_id=terminal_id,
                     is_synced=True,
                     created_at=datetime.utcnow()
                 )
                 db.add(db_inv)
+
+                # Aplicar delta de stock en ProductModel y memoria
+                delta = -abs(qty_val) if tx_type == "OUT" else abs(qty_val)
+                res_prod = await db.execute(select(ProductModel).where(ProductModel.id == prod_id_val))
+                prod_m = res_prod.scalar_one_or_none()
+                if prod_m:
+                    prod_m.current_stock = max(0.0, float(prod_m.current_stock or 0.0) + delta)
+                    prod_m.cached_stock_quantity = prod_m.current_stock
+                    prod_m.version = (prod_m.version or 1) + 1
+                    prod_m.updated_at = datetime.utcnow()
+                    recalculated_stock[prod_m.id] = float(prod_m.current_stock)
+
+                for mem_p in inventory_db:
+                    if mem_p.get("id") == prod_id_val or mem_p.get("product_id") == prod_id_val:
+                        mem_p["current_stock"] = max(0.0, float(mem_p.get("current_stock", 0.0)) + delta)
+                        break
+
                 await db.commit()
             synced_inventory_uuids.append(inv_id)
         except Exception as inv_err:
-            logger.error(f"[PUSH] Error ingesta inventario {inv_id}: {inv_err}")
+            logger.error(f"[PUSH] Error ingesta inventario {inv_id}: {inv_err}", exc_info=True)
+            await db.rollback()
 
     # 5. Ingesta de Ventas
     sales = payload.get("sales", [])
@@ -7233,17 +7739,74 @@ async def pos_push_sync(
                 db.add(db_sale)
 
                 for it in items:
+                    it_pid = it.get("product_id") or it.get("id") or "prod-unk"
+                    it_qty = float(it.get("quantity") or it.get("qty") or 1.0)
                     db.add(SaleItemModel(
                         id=f"si-{uuid.uuid4().hex[:10]}",
                         sale_id=sale_uuid,
-                        product_id=it.get("product_id") or it.get("id") or "prod-unk",
+                        product_id=it_pid,
                         product_name=it.get("product_name") or it.get("name") or "Producto POS",
-                        quantity=float(it.get("quantity") or it.get("qty") or 1.0),
+                        quantity=it_qty,
                         unit_price_usd=float(it.get("unit_price_usd") or it.get("price_usd") or 0.0),
                         tax_rate=float(it.get("tax_rate") or 16.0),
                         tax_amount_usd=float(it.get("tax_amount_usd") or 0.0),
                         total_price_usd=float(it.get("total_price_usd") or 0.0)
                     ))
+
+                    # Descontar stock real en PostgreSQL + Kardex OUT (SALE)
+                    res_sp = await db.execute(select(ProductModel).where(ProductModel.id == it_pid))
+                    sp_prod = res_sp.scalar_one_or_none()
+                    if sp_prod:
+                        if sp_prod.product_type == "virtual":
+                            comp_res = await db.execute(
+                                select(ProductCompositionModel).where(ProductCompositionModel.parent_id == sp_prod.id)
+                            )
+                            for comp in comp_res.scalars().all():
+                                c_res = await db.execute(select(ProductModel).where(ProductModel.id == comp.child_id))
+                                child_p = c_res.scalar_one_or_none()
+                                if child_p:
+                                    deduct = float(comp.quantity_required or 1.0) * it_qty
+                                    child_p.current_stock = max(0.0, float(child_p.current_stock or 0.0) - deduct)
+                                    child_p.cached_stock_quantity = child_p.current_stock
+                                    child_p.version = (child_p.version or 1) + 1
+                                    child_p.updated_at = datetime.utcnow()
+                                    recalculated_stock[child_p.id] = float(child_p.current_stock)
+                                    db.add(InventoryTransactionModel(
+                                        id=f"kdx-{uuid.uuid4().hex[:10]}",
+                                        business_id=biz_id,
+                                        branch_id=branch_id,
+                                        product_id=child_p.id,
+                                        tx_type="OUT",
+                                        reason="SALE",
+                                        quantity=deduct,
+                                        unit_cost_usd=float(child_p.cost_price or 0.0),
+                                        total_cost_usd=float(child_p.cost_price or 0.0) * deduct,
+                                        reference_id=sale_uuid,
+                                        terminal_id=terminal_id,
+                                        is_synced=True,
+                                        created_at=datetime.utcnow()
+                                    ))
+                        elif sp_prod.product_type != "service":
+                            sp_prod.current_stock = max(0.0, float(sp_prod.current_stock or 0.0) - it_qty)
+                            sp_prod.cached_stock_quantity = sp_prod.current_stock
+                            sp_prod.version = (sp_prod.version or 1) + 1
+                            sp_prod.updated_at = datetime.utcnow()
+                            recalculated_stock[sp_prod.id] = float(sp_prod.current_stock)
+                            db.add(InventoryTransactionModel(
+                                id=f"kdx-{uuid.uuid4().hex[:10]}",
+                                business_id=biz_id,
+                                branch_id=branch_id,
+                                product_id=sp_prod.id,
+                                tx_type="OUT",
+                                reason="SALE",
+                                quantity=it_qty,
+                                unit_cost_usd=float(sp_prod.cost_price or 0.0),
+                                total_cost_usd=float(sp_prod.cost_price or 0.0) * it_qty,
+                                reference_id=sale_uuid,
+                                terminal_id=terminal_id,
+                                is_synced=True,
+                                created_at=datetime.utcnow()
+                            ))
 
                 s_payments = s.get("payments", [])
                 if not s_payments and s.get("payment_method"):
@@ -7276,6 +7839,7 @@ async def pos_push_sync(
             except Exception as sale_err:
                 logger.error(f"[PUSH] Error persistiendo venta {sale_uuid}: {sale_err}", exc_info=True)
                 await db.rollback()
+                continue
 
         # Consistencia en memoria
         mem_sale = next((ms for ms in sales_memory_db if ms["id"] == sale_uuid), None)
@@ -7363,16 +7927,21 @@ async def pos_push_sync(
         "synced_uuids": {
             "sales": synced_sale_uuids,
             "clients": synced_client_uuids,
+            "suppliers": synced_supplier_uuids,
             "products": synced_product_uuids,
             "purchases": synced_purchase_uuids,
             "inventory_movements": synced_inventory_uuids
         },
         "synced_sales_count": len(synced_sale_uuids),
         "synced_clients_count": len(synced_client_uuids),
+        "synced_suppliers_count": len(synced_supplier_uuids),
         "synced_products_count": len(synced_product_uuids),
+        "synced_purchases_count": len(synced_purchase_uuids),
+        "synced_inventory_count": len(synced_inventory_uuids),
         "newly_processed_sales": newly_synced_count,
+        "recalculated_stock": recalculated_stock,
         "inventory_updated": True,
-        "server_timestamp": datetime.utcnow()
+        "server_timestamp": datetime.utcnow().isoformat()
     }
 
 
@@ -8320,8 +8889,10 @@ async def create_sale_transaction(
         b_exists = False
         if branch_id:
             b_val = await db.execute(select(BranchModel).where(BranchModel.id == branch_id))
-            if b_val.scalar_one_or_none():
+            found_br = b_val.scalar_one_or_none()
+            if found_br:
                 b_exists = True
+                biz_id = found_br.business_id
         if not b_exists:
             b_chk = await db.execute(select(BranchModel).where(BranchModel.business_id == biz_id).order_by(BranchModel.created_at.asc()))
             br = b_chk.scalars().first()

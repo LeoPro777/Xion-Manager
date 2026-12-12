@@ -1385,7 +1385,13 @@ export const PurchasesPage: React.FC = () => {
                       <td className="p-3.5 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
-                            onClick={() => setSelectedPurchaseDetail(p)}
+                            onClick={async () => {
+                              setSelectedPurchaseDetail(p);
+                              if (!p.items || p.items.length === 0) {
+                                const full = await api.getPurchaseDetail(p.id);
+                                if (full) setSelectedPurchaseDetail(full);
+                              }
+                            }}
                             className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-cyan-400"
                             title="Ver Detalle"
                           >
@@ -1550,17 +1556,21 @@ export const PurchasesPage: React.FC = () => {
             <div className="space-y-2 text-xs">
               <div className="font-bold text-slate-200">Artículos Recibidos:</div>
               <div className="max-h-60 overflow-y-auto space-y-1.5">
-                {selectedPurchaseDetail.items?.map((it, i) => (
+                {selectedPurchaseDetail.items?.map((it: any, i) => {
+                  const unitCost = Number(it.cost_usd ?? it.unit_cost_usd ?? 0);
+                  const totalCost = Number(it.total_usd ?? it.total_cost_usd ?? (unitCost * Number(it.quantity || 0)));
+                  return (
                   <div key={i} className="flex items-center justify-between bg-slate-900 p-2.5 rounded-xl border border-slate-800">
                     <div>
-                      <div className="font-bold text-slate-200">{it.product_name}</div>
-                      <div className="text-[10px] text-slate-400 font-mono">Cant: {it.quantity} unid. • Costo: ${it.cost_usd.toFixed(2)}</div>
+                      <div className="font-bold text-slate-200">{it.product_name || 'Producto'}</div>
+                      <div className="text-[10px] text-slate-400 font-mono">Cant: {it.quantity} unid. • Costo: ${unitCost.toFixed(2)}</div>
                     </div>
                     <div className="text-right font-mono font-bold text-emerald-400">
-                      ${it.total_usd.toFixed(2)}
+                      ${totalCost.toFixed(2)}
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
 

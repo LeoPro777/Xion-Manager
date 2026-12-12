@@ -1644,7 +1644,9 @@ export const api = {
       const params = new URLSearchParams();
       if (_supplierId) params.append('supplier_id', _supplierId);
       if (_branchId) params.append('branch_id', _branchId);
-      const res = await fetch(`/api/v1/purchases?${params.toString()}`);
+      const res = await fetch(`/api/v1/purchases?${params.toString()}`, {
+        headers: authHeaders()
+      });
       if (res.ok) {
         return await res.json();
       }
@@ -1655,6 +1657,20 @@ export const api = {
     if (_supplierId) res = res.filter(p => p.supplier_id === _supplierId);
     if (_branchId) res = res.filter(p => p.branch_id === _branchId);
     return res;
+  },
+
+  async getPurchaseDetail(purchaseId: string): Promise<PurchaseRecord | null> {
+    try {
+      const res = await fetch(`/api/v1/purchases/${purchaseId}`, {
+        headers: authHeaders()
+      });
+      if (res.ok) {
+        return await res.json();
+      }
+    } catch {
+      // offline fallback
+    }
+    return mockPurchases.find(p => p.id === purchaseId) || null;
   },
 
   async createPurchase(purchaseData: Partial<PurchaseRecord>): Promise<PurchaseRecord> {
@@ -1669,11 +1685,12 @@ export const api = {
     try {
       const res = await fetch('/api/v1/purchases', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(purchaseData)
       });
       if (res.ok) {
-        const created = await res.json();
+        const data = await res.json();
+        const created: PurchaseRecord = data.purchase || data;
         mockPurchases = [created, ...mockPurchases];
         return created;
       }
@@ -1753,15 +1770,17 @@ export const api = {
 
   async payPurchaseDebt(purchaseId: string, amount: number): Promise<PurchaseRecord> {
     try {
-      const res = await fetch(`/api/v1/purchases/${purchaseId}/pay-debt`, {
+      const res = await fetch(`/api/v1/purchases/${purchaseId}/pay`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amount })
+        headers: authHeaders({ 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ amount_usd: amount })
       });
       if (res.ok) {
-        const updated = await res.json();
-        mockPurchases = mockPurchases.map(p => p.id === purchaseId ? updated : p);
-        return updated;
+        const detail = await this.getPurchaseDetail(purchaseId);
+        if (detail) {
+          mockPurchases = mockPurchases.map(p => p.id === purchaseId ? detail : p);
+          return detail;
+        }
       }
     } catch {
       // offline fallback
