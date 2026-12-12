@@ -3796,11 +3796,12 @@ async def create_product(
 async def upload_product_image_endpoint(
     file: UploadFile = File(...),
     old_image_url: Optional[str] = Query(None),
-    authorization: Optional[str] = Header(None)
+    authorization: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
 ):
     """Sube y optimiza la imagen de un producto en memoria a Supabase Storage."""
     verify_system_operational()
-    biz_id = "default"
+    biz_id = x_business_id or "biz-25735853bd36"
     if authorization and authorization.startswith("Bearer "):
         tok = decode_access_token(authorization.split(" ")[1])
         if tok and tok.get("business_id"):
@@ -3812,11 +3813,12 @@ async def upload_product_image_by_id_endpoint(
     product_id: str,
     file: UploadFile = File(...),
     authorization: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     """Sube, optimiza a Supabase Storage y actualiza atómicamente la imagen del producto en base de datos."""
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
+    biz_id = x_business_id or "biz-25735853bd36"
     if authorization and authorization.startswith("Bearer "):
         tok = decode_access_token(authorization.split(" ")[1])
         if tok and tok.get("business_id"):
@@ -3832,36 +3834,86 @@ async def upload_product_image_by_id_endpoint(
     if not prod:
         res2 = await db.execute(
             select(ProductModel).where(
-                ProductModel.sku == product_id,
-                ProductModel.business_id == biz_id
+                or_(ProductModel.id == product_id, ProductModel.sku == product_id),
+                ProductModel.deleted_at.is_(None)
             )
         )
         prod = res2.scalar_one_or_none()
+        if prod:
+            biz_id = prod.business_id
 
     old_url = prod.image_url if prod else None
     upload_res = await save_and_process_product_image(file, old_url, tenant_id=biz_id)
 
     if prod:
         prod.image_url = upload_res["image_url"]
+        prod.version = (prod.version or 1) + 1
+        prod.updated_at = datetime.utcnow()
         await db.commit()
         await db.refresh(prod)
 
     return upload_res
+
+@api_router.delete("/inventory/products/{product_id}/image")
+async def delete_product_image_endpoint(
+    product_id: str,
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db)
+):
+    """Elimina las variantes WebP del producto en Supabase Storage y desvincula image_url."""
+    verify_system_operational()
+    res = await db.execute(
+        select(ProductModel).where(
+            or_(ProductModel.id == product_id, ProductModel.sku == product_id),
+            ProductModel.deleted_at.is_(None)
+        )
+    )
+    prod = res.scalar_one_or_none()
+    if not prod:
+        raise HTTPException(status_code=404, detail="Producto no encontrado.")
+
+    if prod.image_url:
+        delete_image_variants(prod.image_url)
+        prod.image_url = None
+        prod.version = (prod.version or 1) + 1
+        prod.updated_at = datetime.utcnow()
+        await db.commit()
+
+    return {"status": "DELETED", "product_id": prod.id}
 
 @api_router.post("/pos/sync/media/upload")
 async def pos_sync_media_upload(
     product_id: str = Form(...),
     image_id: Optional[str] = Form(None),
     business_id: Optional[str] = Form(None),
+    sku: Optional[str] = Form(None),
     file: UploadFile = File(...),
+    authorization: Optional[str] = Header(None),
+    x_device_token: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
-    """Recibe una imagen desde Xion-POS, la optimiza a WebP en Supabase Storage y actualiza el producto."""
+    """Recibe una imagen desde Xion-POS, la optimiza a WebP (medium 500x500 + thumb 150x150) en Supabase Storage y actualiza el producto."""
     verify_system_operational()
-    biz_id = business_id or "biz-25735853bd36"
+    token_str = x_device_token or authorization
+    claims: Dict[str, Any] = {}
+    if token_str:
+        clean_tok = token_str.replace("Bearer ", "").strip()
+        claims = decode_access_token(clean_tok) or {}
+
+    biz_id = x_business_id or claims.get("business_id") or business_id or "biz-25735853bd36"
 
     res = await db.execute(select(ProductModel).where(ProductModel.id == product_id))
     prod = res.scalar_one_or_none()
+    if not prod and sku:
+        res_sku = await db.execute(select(ProductModel).where(
+            ProductModel.business_id == biz_id,
+            ProductModel.sku == sku
+        ))
+        prod = res_sku.scalar_one_or_none()
+    if prod and prod.business_id:
+        biz_id = prod.business_id
+
     old_url = prod.image_url if prod else None
 
     upload_res = await process_and_upload_image(
@@ -3875,6 +3927,7 @@ async def pos_sync_media_upload(
 
     if prod:
         prod.image_url = upload_res["image_url"]
+        prod.version = (prod.version or 1) + 1
         prod.updated_at = datetime.utcnow()
         await db.commit()
         await db.refresh(prod)
@@ -7288,8 +7341,9 @@ async def pos_push_sync(
                     prod.unit_measure = str(p.get("unit_measure"))
                 if p.get("is_active") is not None:
                     prod.is_active = bool(p.get("is_active"))
-                if p.get("image_url"):
-                    prod.image_url = p.get("image_url")
+                raw_img_push = str(p.get("image_url") or "").strip()
+                if raw_img_push.startswith("http://") or raw_img_push.startswith("https://"):
+                    prod.image_url = raw_img_push
                 if valid_cat_id:
                     prod.category_id = valid_cat_id
                 # NOTA: No sobrescribir prod.current_stock en productos ya existentes.
@@ -7300,6 +7354,8 @@ async def pos_push_sync(
                 prod.updated_at = datetime.utcnow()
                 recalculated_stock[prod.id] = float(prod.current_stock or 0.0)
             else:
+                raw_img_new = str(p.get("image_url") or "").strip()
+                safe_img_new = raw_img_new if (raw_img_new.startswith("http://") or raw_img_new.startswith("https://")) else None
                 prod = ProductModel(
                     id=pid,
                     business_id=biz_id,
@@ -7319,7 +7375,7 @@ async def pos_push_sync(
                     current_stock=stock_val,
                     cached_stock_quantity=stock_val,
                     min_stock_alert=float(p.get("min_stock_alert") or 5.0),
-                    image_url=p.get("image_url"),
+                    image_url=safe_img_new,
                     is_active=p.get("is_active", True),
                     created_at=datetime.utcnow(),
                     updated_at=datetime.utcnow()

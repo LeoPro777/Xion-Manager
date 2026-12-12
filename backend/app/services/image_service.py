@@ -164,7 +164,16 @@ async def process_and_upload_image(
     raw_bytes = await validate_and_read_image(file)
     clean_tenant = tenant_id.strip() or "default"
     clean_cat = category.strip() or "products"
-    target_id = file_id or uuid.uuid4().hex[:12]
+
+    # Normalizar file_id si viene con prefijo/extensión (ej. medium_abc123.webp -> abc123)
+    raw_fid = (file_id or "").strip()
+    if raw_fid:
+        raw_fid = raw_fid.split("/")[-1].replace(".webp", "")
+        for pref in ("medium_", "thumb_", "receipt_"):
+            if raw_fid.startswith(pref):
+                raw_fid = raw_fid[len(pref):]
+        raw_fid = re.sub(r"[^a-zA-Z0-9_-]", "", raw_fid)[:32]
+    target_id = raw_fid or uuid.uuid4().hex[:12]
 
     # Generate WebP variants in memory
     variants = process_image_to_variants(raw_bytes, context=clean_cat)
@@ -182,9 +191,14 @@ async def process_and_upload_image(
         urls[var_name] = public_url
         paths[var_name] = storage_path
 
-    # Clean up previous variants if an old key/URL was supplied
+    # Clean up previous variants ONLY if old_file_key points to a different image_id
+    # (prevents deleting the freshly uploaded files on idempotent POS retries with same file_id)
     if old_file_key:
-        delete_image_variants(old_file_key)
+        old_id = extract_image_id(old_file_key)
+        new_paths_set = set(paths.values())
+        old_storage_path = storage_service.extract_storage_path(old_file_key)
+        if old_id != target_id and old_storage_path not in new_paths_set:
+            delete_image_variants(old_file_key)
 
     primary_url = urls.get("medium") or next(iter(urls.values()), "")
     thumb_url = urls.get("thumb") or primary_url
