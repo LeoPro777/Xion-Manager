@@ -44,7 +44,7 @@ export const PurchasesPage: React.FC = () => {
   const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
   const [products, setProducts] = useState<ProductInventory[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [exchangeRate, setExchangeRate] = useState<number>(37.50);
+  const [exchangeRate, setExchangeRate] = useState<number>(0);
 
   // Modern Purchase Layout View States
   const [catalogView, setCatalogView] = useState<'grid' | 'list'>('grid');

@@ -5,7 +5,7 @@ import { SystemSettings } from '../types';
 
 export const SettingsPage: React.FC = () => {
   const [settings, setSettings] = useState<SystemSettings | null>(null);
-  const [exchangeRate, setExchangeRate] = useState<string>('37.50');
+  const [exchangeRate, setExchangeRate] = useState<string>('');
   const [taxRate, setTaxRate] = useState<string>('16.0');
   const [enableTaxes, setEnableTaxes] = useState<boolean>(true);
   const [autoSync, setAutoSync] = useState<boolean>(true);
@@ -19,22 +19,35 @@ export const SettingsPage: React.FC = () => {
       setTaxRate(cfg.tax_rate.toString());
       setEnableTaxes(cfg.enable_taxes);
       setAutoSync(cfg.auto_sync_pos);
+    }).catch((err) => {
+      console.error('Error cargando tasa cambiaria:', err);
     });
   }, []);
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
+    const parsedRate = parseFloat(exchangeRate);
+    if (!Number.isFinite(parsedRate) || parsedRate <= 0) {
+      alert('Ingresa una tasa cambiaria válida mayor a 0.');
+      return;
+    }
     setSaving(true);
-    const updated = await api.updateExchangeRate({
-      current_exchange_rate_bs: parseFloat(exchangeRate) || 37.5,
-      tax_rate: parseFloat(taxRate) || 16.0,
-      enable_taxes: enableTaxes,
-      auto_sync_pos: autoSync
-    });
-    setSettings(updated);
-    setSaving(false);
-    setSuccessMsg('¡Tasa cambiaria y ajustes actualizados exitosamente! La nueva tasa ha sido transmitida en tiempo real a las terminales Xion-POS.');
-    setTimeout(() => setSuccessMsg(''), 5000);
+    try {
+      const updated = await api.updateExchangeRate({
+        current_exchange_rate_bs: parsedRate,
+        tax_rate: parseFloat(taxRate) || 0,
+        enable_taxes: enableTaxes,
+        auto_sync_pos: autoSync
+      });
+      setSettings(updated);
+      setExchangeRate(updated.current_exchange_rate_bs.toString());
+      setSuccessMsg('¡Tasa cambiaria y ajustes actualizados exitosamente! La nueva tasa ha sido transmitida en tiempo real a las terminales Xion-POS.');
+      setTimeout(() => setSuccessMsg(''), 5000);
+    } catch (err: any) {
+      alert(err?.message || 'Error al guardar la tasa cambiaria en el servidor.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   if (!settings) return <div className="text-center py-12 text-slate-400">Cargando configuraciones...</div>;

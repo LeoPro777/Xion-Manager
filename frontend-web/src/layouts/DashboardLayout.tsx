@@ -56,7 +56,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
   onLogout
 }) => {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
-  const [exchangeRate, setExchangeRate] = useState<number>(37.50);
+  const [exchangeRate, setExchangeRate] = useState<number>(0);
   const [isSuspended, setIsSuspended] = useState<boolean>(false);
   const [showNotifDrawer, setShowNotifDrawer] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);

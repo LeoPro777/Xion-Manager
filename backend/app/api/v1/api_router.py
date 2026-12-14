@@ -265,78 +265,99 @@ xion_pay_plans_db: List[dict] = [
 @api_router.get("/settings/exchange-rate", response_model=SystemSettingsResponse)
 async def get_exchange_rate(
     authorization: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Retorna la configuración cambiaria y fiscal del negocio desde Supabase con aislamiento multi-tenant.
-    Si no existe registro previo, inicializa uno con los valores corporativos para este tenant.
+    Retorna la configuración cambiaria y fiscal del negocio desde PostgreSQL con aislamiento multi-tenant.
     """
-    try:
-        current_user = await get_optional_current_user(authorization, db)
-        biz_id = current_user.business_id if current_user else None
+    current_user = await get_optional_current_user(authorization, db)
+    biz_id = x_business_id or (current_user.business_id if current_user else None)
 
-        if biz_id:
-            res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == biz_id))
-            setting = res.scalar_one_or_none()
-        else:
-            res = await db.execute(select(SystemSettingsModel).limit(1))
-            setting = res.scalar_one_or_none()
+    setting = None
+    if biz_id:
+        res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == biz_id))
+        setting = res.scalar_one_or_none()
+    if not setting:
+        res = await db.execute(select(SystemSettingsModel).order_by(SystemSettingsModel.updated_at.desc()).limit(1))
+        setting = res.scalar_one_or_none()
 
-        if not setting and biz_id:
+    if not setting:
+        target_biz = biz_id
+        if not target_biz:
+            b_res = await db.execute(select(BusinessModel.id).order_by(BusinessModel.created_at.asc()).limit(1))
+            target_biz = b_res.scalar_one_or_none()
+        if target_biz:
             setting = SystemSettingsModel(
-                business_id=biz_id,
+                business_id=target_biz,
                 current_exchange_rate_bs=global_settings["current_exchange_rate_bs"],
                 tax_rate=global_settings["tax_rate"],
                 enable_taxes=global_settings["enable_taxes"],
                 auto_sync_pos=global_settings["auto_sync_pos"],
                 currency_symbol=global_settings["currency_symbol"],
+                cash_denominations=_normalize_cash_denominations(global_settings.get("cash_denominations")),
                 updated_at=datetime.utcnow()
             )
             db.add(setting)
             await db.commit()
             await db.refresh(setting)
 
-        if setting:
-            return {
-                "id": str(setting.id),
-                "business_id": str(setting.business_id),
-                "current_exchange_rate_bs": float(setting.current_exchange_rate_bs),
-                "tax_rate": float(setting.tax_rate),
-                "enable_taxes": bool(setting.enable_taxes),
-                "auto_sync_pos": bool(setting.auto_sync_pos),
-                "currency_symbol": str(setting.currency_symbol),
-                "cash_denominations": _normalize_cash_denominations(setting.cash_denominations),
-                "updated_at": setting.updated_at or datetime.utcnow()
-            }
-    except Exception:
-        pass
-    return global_settings
+    if setting:
+        norm_denoms = _normalize_cash_denominations(setting.cash_denominations)
+        global_settings["current_exchange_rate_bs"] = float(setting.current_exchange_rate_bs)
+        global_settings["tax_rate"] = float(setting.tax_rate)
+        global_settings["enable_taxes"] = bool(setting.enable_taxes)
+        global_settings["auto_sync_pos"] = bool(setting.auto_sync_pos)
+        global_settings["currency_symbol"] = str(setting.currency_symbol)
+        global_settings["cash_denominations"] = norm_denoms
+        return {
+            "id": str(setting.id),
+            "business_id": str(setting.business_id),
+            "current_exchange_rate_bs": float(setting.current_exchange_rate_bs),
+            "tax_rate": float(setting.tax_rate),
+            "enable_taxes": bool(setting.enable_taxes),
+            "auto_sync_pos": bool(setting.auto_sync_pos),
+            "currency_symbol": str(setting.currency_symbol),
+            "cash_denominations": norm_denoms,
+            "updated_at": setting.updated_at or datetime.utcnow()
+        }
+
+    raise HTTPException(status_code=404, detail="Configuración del negocio no inicializada en base de datos.")
 
 @api_router.put("/settings/exchange-rate", response_model=SystemSettingsResponse)
 async def update_exchange_rate(
     payload: SystemSettingsUpdate,
     authorization: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Actualiza la tasa oficial y configuración fiscal en Supabase con persistencia inmediata para el tenant correspondiente.
+    Actualiza la tasa oficial y configuración fiscal en PostgreSQL con persistencia real.
     """
+    verify_system_operational()
+    current_user = await get_optional_current_user(authorization, db)
+    biz_id = x_business_id or (current_user.business_id if current_user else None)
+
+    setting = None
+    if biz_id:
+        res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == biz_id))
+        setting = res.scalar_one_or_none()
+    if not setting:
+        res = await db.execute(select(SystemSettingsModel).order_by(SystemSettingsModel.updated_at.desc()).limit(1))
+        setting = res.scalar_one_or_none()
+
+    denoms_dict = payload.cash_denominations.model_dump() if payload.cash_denominations else None
+
     try:
-        current_user = await get_optional_current_user(authorization, db)
-        biz_id = current_user.business_id if current_user else None
-
-        if biz_id:
-            res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == biz_id))
-            setting = res.scalar_one_or_none()
-        else:
-            res = await db.execute(select(SystemSettingsModel).limit(1))
-            setting = res.scalar_one_or_none()
-
-        denoms_dict = payload.cash_denominations.model_dump() if payload.cash_denominations else None
-
-        if not setting and biz_id:
+        if not setting:
+            target_biz = biz_id
+            if not target_biz:
+                b_res = await db.execute(select(BusinessModel.id).order_by(BusinessModel.created_at.asc()).limit(1))
+                target_biz = b_res.scalar_one_or_none()
+            if not target_biz:
+                raise HTTPException(status_code=404, detail="No se encontró un negocio registrado para guardar la configuración.")
             setting = SystemSettingsModel(
-                business_id=biz_id,
+                business_id=target_biz,
                 current_exchange_rate_bs=payload.current_exchange_rate_bs,
                 tax_rate=payload.tax_rate,
                 enable_taxes=payload.enable_taxes,
@@ -346,7 +367,7 @@ async def update_exchange_rate(
                 updated_at=datetime.utcnow()
             )
             db.add(setting)
-        elif setting:
+        else:
             setting.current_exchange_rate_bs = payload.current_exchange_rate_bs
             setting.tax_rate = payload.tax_rate
             setting.enable_taxes = payload.enable_taxes
@@ -356,25 +377,34 @@ async def update_exchange_rate(
                 setting.cash_denominations = denoms_dict
             setting.updated_at = datetime.utcnow()
 
-        if setting:
-            await db.commit()
-            await db.refresh(setting)
-            norm_denoms = _normalize_cash_denominations(setting.cash_denominations)
-            global_settings["cash_denominations"] = norm_denoms
-            return {
-                "id": str(setting.id),
-                "business_id": str(setting.business_id),
-                "current_exchange_rate_bs": float(setting.current_exchange_rate_bs),
-                "tax_rate": float(setting.tax_rate),
-                "enable_taxes": bool(setting.enable_taxes),
-                "auto_sync_pos": bool(setting.auto_sync_pos),
-                "currency_symbol": str(setting.currency_symbol),
-                "cash_denominations": norm_denoms,
-                "updated_at": setting.updated_at or datetime.utcnow()
-            }
-    except Exception:
-        pass
-    return global_settings
+        await db.commit()
+        await db.refresh(setting)
+    except HTTPException:
+        raise
+    except Exception as e:
+        await db.rollback()
+        logger.error(f"[SETTINGS] Error actualizando tasa cambiaria en BD: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error persistiendo la tasa cambiaria: {str(e)}")
+
+    norm_denoms = _normalize_cash_denominations(setting.cash_denominations)
+    global_settings["current_exchange_rate_bs"] = float(setting.current_exchange_rate_bs)
+    global_settings["tax_rate"] = float(setting.tax_rate)
+    global_settings["enable_taxes"] = bool(setting.enable_taxes)
+    global_settings["auto_sync_pos"] = bool(setting.auto_sync_pos)
+    global_settings["currency_symbol"] = str(setting.currency_symbol)
+    global_settings["cash_denominations"] = norm_denoms
+
+    return {
+        "id": str(setting.id),
+        "business_id": str(setting.business_id),
+        "current_exchange_rate_bs": float(setting.current_exchange_rate_bs),
+        "tax_rate": float(setting.tax_rate),
+        "enable_taxes": bool(setting.enable_taxes),
+        "auto_sync_pos": bool(setting.auto_sync_pos),
+        "currency_symbol": str(setting.currency_symbol),
+        "cash_denominations": norm_denoms,
+        "updated_at": setting.updated_at or datetime.utcnow()
+    }
 
 
 @api_router.get("/settings/cash-denominations")
