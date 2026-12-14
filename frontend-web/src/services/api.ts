@@ -437,6 +437,42 @@ export const api = {
     return fallback;
   },
 
+  async getCashDenominations(): Promise<{ USD: number[]; VES: number[] }> {
+    const defaults = { USD: [1, 2, 5, 10, 20, 50, 100], VES: [5, 10, 20, 50, 100, 200, 500] };
+    try {
+      const res = await fetch('/api/v1/settings/cash-denominations', {
+        headers: authHeaders()
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const denoms = data.cash_denominations || data;
+        if (Array.isArray(denoms?.USD) && Array.isArray(denoms?.VES)) {
+          return { USD: denoms.USD, VES: denoms.VES };
+        }
+      }
+    } catch {
+      // fallback
+    }
+    return defaults;
+  },
+
+  async updateCashDenominations(denoms: { USD: number[]; VES: number[] }): Promise<{ USD: number[]; VES: number[] }> {
+    const res = await fetch('/api/v1/settings/cash-denominations', {
+      method: 'PUT',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(denoms)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.detail || `Error al guardar billetes (${res.status})`);
+    }
+    const data = await res.json();
+    return {
+      USD: data.USD || data.cash_denominations?.USD || denoms.USD,
+      VES: data.VES || data.cash_denominations?.VES || denoms.VES
+    };
+  },
+
   // Auth & Session
   async loginWithGoogle(idToken: string): Promise<User> {
     try {

@@ -3,12 +3,38 @@ from pydantic import BaseModel, Field, ConfigDict, field_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime, date
 
+DEFAULT_CASH_DENOMINATIONS: Dict[str, List[int]] = {
+    "USD": [1, 2, 5, 10, 20, 50, 100],
+    "VES": [5, 10, 20, 50, 100, 200, 500],
+}
+
+class CashDenominationsSchema(BaseModel):
+    USD: List[int] = Field(..., min_length=1, description="Denominaciones enteras positivas en USD")
+    VES: List[int] = Field(..., min_length=1, description="Denominaciones enteras positivas en VES")
+
+    @field_validator("USD", "VES")
+    @classmethod
+    def validate_denominations(cls, v: List[int]) -> List[int]:
+        if not v:
+            raise ValueError("Debe haber al menos una denominación por moneda.")
+        cleaned: List[int] = []
+        seen = set()
+        for item in v:
+            if isinstance(item, bool) or not isinstance(item, int) or item <= 0:
+                raise ValueError("Todas las denominaciones deben ser enteros positivos (> 0).")
+            if item in seen:
+                raise ValueError(f"Denominación duplicada no permitida: {item}")
+            seen.add(item)
+            cleaned.append(item)
+        return sorted(cleaned)
+
 class SystemSettingsUpdate(BaseModel):
     current_exchange_rate_bs: float = Field(..., gt=0, description="Tasa BCV/Oficial en Bs. por 1 USD")
     tax_rate: float = Field(16.0, ge=0)
     enable_taxes: bool = True
     auto_sync_pos: bool = True
     currency_symbol: str = "Bs."
+    cash_denominations: Optional[CashDenominationsSchema] = None
 
 class SystemSettingsResponse(BaseModel):
     id: str
@@ -18,6 +44,9 @@ class SystemSettingsResponse(BaseModel):
     enable_taxes: bool
     auto_sync_pos: bool
     currency_symbol: str
+    cash_denominations: Dict[str, List[int]] = Field(
+        default_factory=lambda: {"USD": [1, 2, 5, 10, 20, 50, 100], "VES": [5, 10, 20, 50, 100, 200, 500]}
+    )
     updated_at: datetime
 
 class BranchCreate(BaseModel):
@@ -736,6 +765,11 @@ class SalePaymentCreate(BaseModel):
     exchange_rate: Optional[float] = 1.0
     amount_tendered: float = Field(..., gt=0)
     amount_usd: float = Field(..., gt=0)
+    change_amount: Optional[float] = 0.0
+    change_currency: Optional[str] = None
+    change_method: Optional[str] = None
+    exchange_rate_snapshot: Optional[float] = None
+    bill_serials: Optional[List[str]] = None
     reference_code: Optional[str] = None
 
     model_config = ConfigDict(extra="ignore")

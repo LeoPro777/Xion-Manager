@@ -5,6 +5,7 @@ from collections import defaultdict
 import time
 import json
 import uuid
+import math
 import logging
 
 logger = logging.getLogger("xion_manager.pos_sync")
@@ -16,6 +17,7 @@ from app.schemas.schemas import (
     PaymentReportVerifySchema, PaymentReportRejectSchema,
     PosPushPayload, PosPushResponse,
     SystemSettingsUpdate, SystemSettingsResponse,
+    CashDenominationsSchema, DEFAULT_CASH_DENOMINATIONS,
     ProductCreate, ProductUpdate, ShrinkageCreate, StockTransferCreate,
     SupplierCreate, SupplierUpdate, PurchaseCreate, PurchasePayDTO,
     PaymentMethodCreate, PaymentMethodUpdate, PaymentMethodResponse,
@@ -91,8 +93,73 @@ global_settings = {
     "enable_taxes": True,
     "auto_sync_pos": True,
     "currency_symbol": "Bs.",
+    "cash_denominations": {"USD": [1, 2, 5, 10, 20, 50, 100], "VES": [5, 10, 20, 50, 100, 200, 500]},
     "updated_at": datetime.utcnow()
 }
+
+
+def _normalize_cash_denominations(raw: Any) -> Dict[str, List[int]]:
+    """Normaliza y garantiza denominaciones válidas USD/VES con fallback a valores por defecto."""
+    default_copy = {
+        "USD": list(DEFAULT_CASH_DENOMINATIONS["USD"]),
+        "VES": list(DEFAULT_CASH_DENOMINATIONS["VES"]),
+    }
+    if not raw:
+        return default_copy
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except Exception:
+            return default_copy
+    if not isinstance(raw, dict):
+        return default_copy
+
+    result: Dict[str, List[int]] = {}
+    for curr in ("USD", "VES"):
+        vals = raw.get(curr)
+        if isinstance(vals, list):
+            clean_vals = sorted({int(x) for x in vals if not isinstance(x, bool) and isinstance(x, (int, float)) and int(x) == x and int(x) > 0})
+            result[curr] = clean_vals if clean_vals else default_copy[curr]
+        else:
+            result[curr] = default_copy[curr]
+    return result
+
+
+async def _get_business_cash_denominations(biz_id: Optional[str], db: AsyncSession) -> Dict[str, List[int]]:
+    """Obtiene las denominaciones de billetes configuradas para un negocio desde PostgreSQL."""
+    try:
+        if biz_id:
+            res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == biz_id))
+            setting = res.scalar_one_or_none()
+            if setting and setting.cash_denominations:
+                return _normalize_cash_denominations(setting.cash_denominations)
+        res_any = await db.execute(select(SystemSettingsModel).limit(1))
+        setting_any = res_any.scalar_one_or_none()
+        if setting_any and setting_any.cash_denominations:
+            return _normalize_cash_denominations(setting_any.cash_denominations)
+    except Exception:
+        pass
+    return _normalize_cash_denominations(global_settings.get("cash_denominations"))
+
+
+def _validate_cash_divisibility(amount: float, currency: str, cash_denoms: Dict[str, List[int]], label: str = "Pago") -> None:
+    """Valida que un monto en efectivo sea múltiplo entero del GCD de las denominaciones activas."""
+    curr = (currency or "USD").upper()
+    if curr == "BS":
+        curr = "VES"
+    if curr not in ("USD", "VES"):
+        return
+    denoms = cash_denoms.get(curr) or DEFAULT_CASH_DENOMINATIONS[curr]
+    gcd_val = math.gcd(*denoms) if denoms else 1
+    rounded = round(float(amount))
+    if abs(float(amount) - rounded) > 1e-6 or (rounded % gcd_val) != 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                f"{label} en efectivo {curr} ({amount}) no es divisible por el mínimo común de billetes "
+                f"configurados (múltiplo de {gcd_val} {curr}; billetes: {denoms})."
+            ),
+        )
 
 # ==========================================
 # Xion-Pay System State (Subscriptions & Billing)
@@ -238,6 +305,7 @@ async def get_exchange_rate(
                 "enable_taxes": bool(setting.enable_taxes),
                 "auto_sync_pos": bool(setting.auto_sync_pos),
                 "currency_symbol": str(setting.currency_symbol),
+                "cash_denominations": _normalize_cash_denominations(setting.cash_denominations),
                 "updated_at": setting.updated_at or datetime.utcnow()
             }
     except Exception:
@@ -264,6 +332,8 @@ async def update_exchange_rate(
             res = await db.execute(select(SystemSettingsModel).limit(1))
             setting = res.scalar_one_or_none()
 
+        denoms_dict = payload.cash_denominations.model_dump() if payload.cash_denominations else None
+
         if not setting and biz_id:
             setting = SystemSettingsModel(
                 business_id=biz_id,
@@ -272,6 +342,7 @@ async def update_exchange_rate(
                 enable_taxes=payload.enable_taxes,
                 auto_sync_pos=payload.auto_sync_pos,
                 currency_symbol=payload.currency_symbol,
+                cash_denominations=denoms_dict or _normalize_cash_denominations(None),
                 updated_at=datetime.utcnow()
             )
             db.add(setting)
@@ -281,11 +352,15 @@ async def update_exchange_rate(
             setting.enable_taxes = payload.enable_taxes
             setting.auto_sync_pos = payload.auto_sync_pos
             setting.currency_symbol = payload.currency_symbol
+            if denoms_dict is not None:
+                setting.cash_denominations = denoms_dict
             setting.updated_at = datetime.utcnow()
 
         if setting:
             await db.commit()
             await db.refresh(setting)
+            norm_denoms = _normalize_cash_denominations(setting.cash_denominations)
+            global_settings["cash_denominations"] = norm_denoms
             return {
                 "id": str(setting.id),
                 "business_id": str(setting.business_id),
@@ -294,11 +369,90 @@ async def update_exchange_rate(
                 "enable_taxes": bool(setting.enable_taxes),
                 "auto_sync_pos": bool(setting.auto_sync_pos),
                 "currency_symbol": str(setting.currency_symbol),
+                "cash_denominations": norm_denoms,
                 "updated_at": setting.updated_at or datetime.utcnow()
             }
     except Exception:
         pass
     return global_settings
+
+
+@api_router.get("/settings/cash-denominations")
+async def get_cash_denominations(
+    authorization: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db)
+):
+    """Retorna la configuración de billetes (USD / VES) activa para el negocio."""
+    current_user = await get_optional_current_user(authorization, db)
+    biz_id = x_business_id or (current_user.business_id if current_user else None)
+    denoms = await _get_business_cash_denominations(biz_id, db)
+    return {
+        "cash_denominations": denoms,
+        "USD": denoms["USD"],
+        "VES": denoms["VES"],
+    }
+
+
+@api_router.put("/settings/cash-denominations")
+async def update_cash_denominations(
+    payload: CashDenominationsSchema,
+    authorization: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db)
+):
+    """Actualiza y persiste en PostgreSQL las denominaciones de billetes (USD / VES) del negocio."""
+    verify_system_operational()
+    current_user = await get_optional_current_user(authorization, db)
+    biz_id = x_business_id or (current_user.business_id if current_user else None)
+
+    denoms_dict = {"USD": payload.USD, "VES": payload.VES}
+    global_settings["cash_denominations"] = denoms_dict
+
+    try:
+        setting = None
+        if biz_id:
+            res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == biz_id))
+            setting = res.scalar_one_or_none()
+        else:
+            res = await db.execute(select(SystemSettingsModel).limit(1))
+            setting = res.scalar_one_or_none()
+
+        if not setting:
+            target_biz = biz_id
+            if not target_biz:
+                b_res = await db.execute(select(BusinessModel.id).limit(1))
+                target_biz = b_res.scalar_one_or_none()
+            if target_biz:
+                setting = SystemSettingsModel(
+                    business_id=target_biz,
+                    current_exchange_rate_bs=global_settings["current_exchange_rate_bs"],
+                    tax_rate=global_settings["tax_rate"],
+                    enable_taxes=global_settings["enable_taxes"],
+                    auto_sync_pos=global_settings["auto_sync_pos"],
+                    currency_symbol=global_settings["currency_symbol"],
+                    cash_denominations=denoms_dict,
+                    updated_at=datetime.utcnow()
+                )
+                db.add(setting)
+        else:
+            setting.cash_denominations = denoms_dict
+            setting.updated_at = datetime.utcnow()
+
+        if setting:
+            await db.commit()
+            await db.refresh(setting)
+    except Exception as e:
+        logger.error(f"[SETTINGS] Error guardando cash_denominations: {e}")
+        await db.rollback()
+        raise HTTPException(status_code=500, detail=f"Error persistiendo denominaciones: {str(e)}")
+
+    return {
+        "status": "UPDATED",
+        "cash_denominations": denoms_dict,
+        "USD": denoms_dict["USD"],
+        "VES": denoms_dict["VES"],
+    }
 
 
 # --- Xion-Pay Dedicated Endpoints ---
@@ -6818,9 +6972,12 @@ async def pos_sync_bootstrap(
     except Exception as e:
         logger.error(f"[BOOTSTRAP] Error consultando compras: {e}")
 
+    cash_denoms = await _get_business_cash_denominations(resolved_biz_id, db)
+
     return {
         "status": "BOOTSTRAP_SUCCESS",
         "server_timestamp": datetime.utcnow().isoformat(),
+        "cash_denominations": cash_denoms,
         "business": {
             "id": resolved_biz_id,
             "name": biz_name,
@@ -7095,9 +7252,12 @@ async def pos_sync_delta(
     except Exception as e:
         logger.error(f"[DELTA] Error consultando compras: {e}")
 
+    cash_denoms = await _get_business_cash_denominations(resolved_biz_id, db)
+
     return {
         "status": "DELTA_SUCCESS",
         "server_timestamp": datetime.utcnow().isoformat(),
+        "cash_denominations": cash_denoms,
         "exchange_rate": {
             "rate": store_rate,
             "currency": "VES",
@@ -7876,15 +8036,21 @@ async def pos_push_sync(
                     }]
 
                 for pm in s_payments:
+                    pm_rate = float(pm.get("exchange_rate_snapshot") or pm.get("exchange_rate") or s.get("exchange_rate") or 1.0)
                     db.add(SalePaymentModel(
                         id=f"sp-{uuid.uuid4().hex[:10]}",
                         sale_id=sale_uuid,
                         payment_method_id=str(pm.get("payment_method_id") or pm.get("payment_method_code") or pm.get("method") or "cash"),
                         payment_method_label=str(pm.get("payment_method_label") or pm.get("label") or "Efectivo"),
                         currency=str(pm.get("currency") or "USD"),
-                        exchange_rate=float(pm.get("exchange_rate") or s.get("exchange_rate") or 1.0),
+                        exchange_rate=pm_rate,
+                        exchange_rate_snapshot=pm_rate,
                         amount_tendered=float(pm.get("amount_tendered") or pm.get("amount_ves") or pm.get("amount") or sale_total),
                         amount_usd=float(pm.get("amount_usd") or pm.get("amount_usd_equivalent") or pm.get("amount") or sale_total),
+                        change_amount=float(pm.get("change_amount") or 0.0),
+                        change_currency=pm.get("change_currency"),
+                        change_method=pm.get("change_method"),
+                        bill_serials=pm.get("bill_serials") if isinstance(pm.get("bill_serials"), list) else None,
                         reference_code=pm.get("reference_code") or pm.get("reference_number") or pm.get("reference"),
                         created_at=datetime.utcnow()
                     ))
@@ -8002,16 +8168,20 @@ async def pos_push_sync(
 
 
 @api_router.post("/pos/sessions/open")
-async def pos_session_open(payload: dict = Body(...)):
+async def pos_session_open(
+    payload: dict = Body(...),
+    db: AsyncSession = Depends(get_db)
+):
     """
     Apertura de turno de caja desde Xion POS.
-    Registra monto inicial en efectivo y activa el estado de la caja a OPEN.
+    Registra monto inicial en efectivo USD/VES y activa el estado de la caja a OPEN.
     """
     verify_system_operational()
     cr_id = payload.get("cash_register_id")
     sess_id = payload.get("session_uuid") or f"sess-{uuid.uuid4().hex[:8]}"
     cashier = payload.get("cashier_name") or payload.get("opened_by") or "Cajero"
-    initial_cash = float(payload.get("initial_cash") or payload.get("opening_cash_usd") or 0.0)
+    initial_cash = float(payload.get("initial_cash") or payload.get("opening_cash_usd") or payload.get("opening_balance_usd") or 0.0)
+    opening_ves = float(payload.get("opening_balance_ves") or payload.get("opening_balance_bs") or payload.get("initial_cash_ves") or 0.0)
 
     cr_name = "Caja POS"
     br_name = "Sucursal Principal"
@@ -8025,6 +8195,40 @@ async def pos_session_open(payload: dict = Body(...)):
                 cr["last_seen_at"] = datetime.utcnow().isoformat()
                 break
 
+    # Persistir en CashSessionModel de forma retrocompatible si hay negocio/sucursal válida
+    try:
+        biz_id = payload.get("business_id")
+        br_id = payload.get("branch_id")
+        if not br_id or not biz_id:
+            br_res = await db.execute(select(BranchModel).order_by(BranchModel.created_at.asc()).limit(1))
+            br_obj = br_res.scalar_one_or_none()
+            if br_obj:
+                br_id = br_id or br_obj.id
+                biz_id = biz_id or br_obj.business_id
+        if biz_id and br_id:
+            existing_cs = (await db.execute(select(CashSessionModel).where(CashSessionModel.id == sess_id))).scalar_one_or_none()
+            if not existing_cs:
+                db.add(CashSessionModel(
+                    id=sess_id,
+                    business_id=biz_id,
+                    branch_id=br_id,
+                    cash_register_id=cr_id,
+                    user_id=payload.get("user_id"),
+                    user_email=payload.get("user_email"),
+                    status="open",
+                    opening_balance_usd=initial_cash,
+                    opening_balance_bs=opening_ves,
+                    opening_balance_ves=opening_ves,
+                    expected_cash_usd=initial_cash,
+                    expected_cash_ves=opening_ves,
+                    cash_count_details=payload.get("cash_count_details"),
+                    opening_time=datetime.utcnow(),
+                ))
+                await db.commit()
+    except Exception as cs_err:
+        logger.warning(f"[POS_SESSION_OPEN] Persist skip: {cs_err}")
+        await db.rollback()
+
     sess = {
         "id": sess_id,
         "cash_register_id": cr_id,
@@ -8035,6 +8239,8 @@ async def pos_session_open(payload: dict = Body(...)):
         "opened_at": payload.get("opened_at") or datetime.utcnow().strftime("%Y-%m-%d %H:%M"),
         "closed_at": None,
         "initial_cash": initial_cash,
+        "opening_balance_usd": initial_cash,
+        "opening_balance_ves": opening_ves,
         "declared_cash": None,
         "calculated_cash": None,
         "difference": 0.0,
@@ -8052,19 +8258,46 @@ async def pos_session_open(payload: dict = Body(...)):
 
 
 @api_router.post("/pos/sessions/close")
-async def pos_session_close(payload: dict = Body(...)):
+async def pos_session_close(
+    payload: dict = Body(...),
+    db: AsyncSession = Depends(get_db)
+):
     """
-    Cierre de turno y arqueo de caja desde Xion POS.
-    Registra descuadres de caja y actualiza el estado de la terminal a CLOSED.
+    Cierre de turno y arqueo bimonetario (USD/VES) de caja desde Xion POS.
+    Registra descuadres de caja, desglose de billetes y actualiza el estado de la terminal a CLOSED.
     """
     verify_system_operational()
     sess_id = payload.get("session_uuid") or payload.get("id")
-    declared = float(payload.get("declared_cash") or 0.0)
-    calculated = float(payload.get("calculated_cash") or declared)
+    declared = float(payload.get("declared_cash") or payload.get("closing_balance_usd") or 0.0)
+    calculated = float(payload.get("calculated_cash") or payload.get("expected_cash_usd") or declared)
+    closing_ves = float(payload.get("closing_balance_ves") or payload.get("closing_balance_bs") or payload.get("declared_cash_ves") or 0.0)
+    expected_usd = float(payload.get("expected_cash_usd") or calculated)
+    expected_ves = float(payload.get("expected_cash_ves") or closing_ves)
+    cash_count_details = payload.get("cash_count_details")
     diff = float(payload.get("difference") if payload.get("difference") is not None else (declared - calculated))
     closed_by = payload.get("closed_by") or payload.get("cashier_name") or "Cajero"
     closed_at = payload.get("closed_at") or datetime.utcnow().strftime("%Y-%m-%d %H:%M")
     cr_id = payload.get("cash_register_id")
+
+    # Persistir cierre bimonetario en CashSessionModel si existe o crearlo
+    try:
+        if sess_id:
+            cs_row = (await db.execute(select(CashSessionModel).where(CashSessionModel.id == sess_id))).scalar_one_or_none()
+            if cs_row:
+                cs_row.status = "closed"
+                cs_row.closing_balance_usd = declared
+                cs_row.closing_balance_bs = closing_ves
+                cs_row.closing_balance_ves = closing_ves
+                cs_row.expected_cash_usd = expected_usd
+                cs_row.expected_cash_ves = expected_ves
+                if cash_count_details is not None:
+                    cs_row.cash_count_details = cash_count_details
+                cs_row.difference_notes = payload.get("difference_notes") or payload.get("notes")
+                cs_row.closing_time = datetime.utcnow()
+                await db.commit()
+    except Exception as cs_close_err:
+        logger.warning(f"[POS_SESSION_CLOSE] Persist skip: {cs_close_err}")
+        await db.rollback()
 
     sess = next((s for s in cash_sessions_db if s["id"] == sess_id), None)
     if sess:
@@ -8072,6 +8305,10 @@ async def pos_session_close(payload: dict = Body(...)):
         sess["closed_at"] = closed_at
         sess["declared_cash"] = declared
         sess["calculated_cash"] = calculated
+        sess["closing_balance_ves"] = closing_ves
+        sess["expected_cash_usd"] = expected_usd
+        sess["expected_cash_ves"] = expected_ves
+        sess["cash_count_details"] = cash_count_details
         sess["difference"] = diff
         sess["status"] = "CLOSED" if abs(diff) < 0.01 else "DISCREPANCY"
     else:
@@ -8085,8 +8322,13 @@ async def pos_session_close(payload: dict = Body(...)):
             "opened_at": payload.get("opened_at") or closed_at,
             "closed_at": closed_at,
             "initial_cash": float(payload.get("initial_cash") or 0.0),
+            "opening_balance_ves": float(payload.get("opening_balance_ves") or 0.0),
             "declared_cash": declared,
             "calculated_cash": calculated,
+            "closing_balance_ves": closing_ves,
+            "expected_cash_usd": expected_usd,
+            "expected_cash_ves": expected_ves,
+            "cash_count_details": cash_count_details,
             "difference": diff,
             "status": "CLOSED" if abs(diff) < 0.01 else "DISCREPANCY"
         }
@@ -8965,12 +9207,21 @@ async def create_sale_transaction(
     now_dt = datetime.utcnow()
     invoice_num = payload.invoice_number or f"FAC-{now_dt.strftime('%Y%m')}-{uuid.uuid4().hex[:6].upper()}"
 
-    # 2. Validar pagos a crédito (CxC)
+    # 2. Validar pagos a crédito (CxC) y divisibilidad de billetes en efectivo (USD / VES)
+    cash_denoms_sale = await _get_business_cash_denominations(biz_id, db)
     credit_amount_total = 0.0
     for p in payload.payments:
         pm_id = str(p.payment_method_id).upper()
         if "CREDIT" in pm_id:
             credit_amount_total += float(p.amount_usd)
+        is_cash_payment = ("EFECTIVO" in pm_id or "CASH" in pm_id) and "DIGITAL" not in pm_id
+        if is_cash_payment:
+            _validate_cash_divisibility(float(p.amount_tendered), p.currency or "USD", cash_denoms_sale, label="Pago")
+        if p.change_amount and float(p.change_amount) > 0:
+            chg_method = str(p.change_method or "").upper()
+            if chg_method in ("CASH_USD", "CASH_VES", "EFECTIVO_USD", "EFECTIVO_VES") or (not chg_method and is_cash_payment):
+                chg_curr = p.change_currency or ("VES" if "VES" in chg_method else "USD")
+                _validate_cash_divisibility(float(p.change_amount), chg_curr, cash_denoms_sale, label="Vuelto")
 
     client_obj = None
     if credit_amount_total > 0:
@@ -9105,15 +9356,21 @@ async def create_sale_transaction(
     for pm in payload.payments:
         pay_id = f"sp-{uuid.uuid4().hex[:10]}"
         label = pm.payment_method_label or pm.payment_method_id.replace("_", " ").title()
+        pm_rate = pm.exchange_rate_snapshot or pm.exchange_rate or payload.exchange_rate or 1.0
         sale_pay = SalePaymentModel(
             id=pay_id,
             sale_id=sale_id,
             payment_method_id=pm.payment_method_id,
             payment_method_label=label,
             currency=pm.currency or "USD",
-            exchange_rate=pm.exchange_rate or payload.exchange_rate or 1.0,
+            exchange_rate=pm_rate,
+            exchange_rate_snapshot=pm_rate,
             amount_tendered=pm.amount_tendered,
             amount_usd=pm.amount_usd,
+            change_amount=float(pm.change_amount or 0.0),
+            change_currency=pm.change_currency,
+            change_method=pm.change_method,
+            bill_serials=pm.bill_serials,
             reference_code=pm.reference_code,
             created_at=now_dt
         )
@@ -9125,6 +9382,11 @@ async def create_sale_transaction(
             "currency": pm.currency or "USD",
             "amount_tendered": pm.amount_tendered,
             "amount_usd": pm.amount_usd,
+            "change_amount": float(pm.change_amount or 0.0),
+            "change_currency": pm.change_currency,
+            "change_method": pm.change_method,
+            "exchange_rate_snapshot": pm_rate,
+            "bill_serials": pm.bill_serials,
             "reference_code": pm.reference_code
         })
 

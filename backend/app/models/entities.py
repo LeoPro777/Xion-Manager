@@ -36,6 +36,11 @@ class SystemSettings(Base):
     enable_taxes: Mapped[bool] = mapped_column(Boolean, default=True)
     auto_sync_pos: Mapped[bool] = mapped_column(Boolean, default=True)
     currency_symbol: Mapped[str] = mapped_column(String(10), default="Bs.")
+    cash_denominations: Mapped[Optional[dict]] = mapped_column(
+        JSON,
+        nullable=True,
+        default=lambda: {"USD": [1, 2, 5, 10, 20, 50, 100], "VES": [5, 10, 20, 50, 100, 200, 500]}
+    )
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 class XionPayConfig(Base):
@@ -493,8 +498,13 @@ class CashSession(Base):
     status: Mapped[str] = mapped_column(String(20), default="open", index=True) # open, closed
     opening_balance_usd: Mapped[float] = mapped_column(Numeric(12, 2), default=0.0)
     opening_balance_bs: Mapped[float] = mapped_column(Numeric(14, 2), default=0.0)
+    opening_balance_ves: Mapped[float] = mapped_column(Numeric(14, 2), default=0.0)
     closing_balance_usd: Mapped[Optional[float]] = mapped_column(Numeric(12, 2), nullable=True)
     closing_balance_bs: Mapped[Optional[float]] = mapped_column(Numeric(14, 2), nullable=True)
+    closing_balance_ves: Mapped[Optional[float]] = mapped_column(Numeric(14, 2), nullable=True, default=0.0)
+    expected_cash_usd: Mapped[float] = mapped_column(Numeric(12, 2), default=0.0)
+    expected_cash_ves: Mapped[float] = mapped_column(Numeric(14, 2), default=0.0)
+    cash_count_details: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     total_sales_usd: Mapped[float] = mapped_column(Numeric(12, 2), default=0.0)
     total_sales_bs: Mapped[float] = mapped_column(Numeric(14, 2), default=0.0)
     difference_notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -553,6 +563,11 @@ class SalePayment(Base):
     exchange_rate: Mapped[float] = mapped_column(Numeric(12, 4), default=1.0)
     amount_tendered: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
     amount_usd: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    change_amount: Mapped[float] = mapped_column(Numeric(14, 2), default=0.0)
+    change_currency: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    change_method: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    exchange_rate_snapshot: Mapped[Optional[float]] = mapped_column(Numeric(12, 4), nullable=True)
+    bill_serials: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
     reference_code: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 

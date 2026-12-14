@@ -157,6 +157,18 @@ async def on_startup():
                 await conn.execute(text("ALTER TABLE purchase_items ADD COLUMN IF NOT EXISTS total_cost_usd NUMERIC(14, 2);"))
                 await conn.execute(text("ALTER TABLE purchase_items ADD COLUMN IF NOT EXISTS product_name VARCHAR(255);"))
                 await conn.execute(text("ALTER TABLE supplier_payables_ledger ADD COLUMN IF NOT EXISTS version INTEGER DEFAULT 1;"))
+                # Bimonetary cash denominations & Xion-POS compatibility
+                await conn.execute(text("""ALTER TABLE business_settings ADD COLUMN IF NOT EXISTS cash_denominations JSONB DEFAULT '{"USD": [1, 2, 5, 10, 20, 50, 100], "VES": [5, 10, 20, 50, 100, 200, 500]}'::jsonb;"""))
+                await conn.execute(text("ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS change_amount NUMERIC(14, 2) DEFAULT 0.0;"))
+                await conn.execute(text("ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS change_currency VARCHAR(10);"))
+                await conn.execute(text("ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS change_method VARCHAR(30);"))
+                await conn.execute(text("ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS exchange_rate_snapshot NUMERIC(12, 4);"))
+                await conn.execute(text("ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS bill_serials JSONB;"))
+                await conn.execute(text("ALTER TABLE cash_sessions ADD COLUMN IF NOT EXISTS opening_balance_ves NUMERIC(14, 2) DEFAULT 0.0;"))
+                await conn.execute(text("ALTER TABLE cash_sessions ADD COLUMN IF NOT EXISTS closing_balance_ves NUMERIC(14, 2) DEFAULT 0.0;"))
+                await conn.execute(text("ALTER TABLE cash_sessions ADD COLUMN IF NOT EXISTS expected_cash_usd NUMERIC(12, 2) DEFAULT 0.0;"))
+                await conn.execute(text("ALTER TABLE cash_sessions ADD COLUMN IF NOT EXISTS expected_cash_ves NUMERIC(14, 2) DEFAULT 0.0;"))
+                await conn.execute(text("ALTER TABLE cash_sessions ADD COLUMN IF NOT EXISTS cash_count_details JSONB;"))
             except Exception:
                 pass
 
