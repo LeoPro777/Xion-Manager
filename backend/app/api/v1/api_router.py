@@ -142,6 +142,43 @@ async def _get_business_cash_denominations(biz_id: Optional[str], db: AsyncSessi
     return _normalize_cash_denominations(global_settings.get("cash_denominations"))
 
 
+def _compute_cash_rules(cash_denoms: Dict[str, List[int]]) -> Dict[str, Dict[str, int]]:
+    """Calcula billete mínimo y GCD por moneda para validación rápida en Xion-POS."""
+    rules: Dict[str, Dict[str, int]] = {}
+    for curr in ("USD", "VES"):
+        denoms = cash_denoms.get(curr) or DEFAULT_CASH_DENOMINATIONS[curr]
+        rules[curr] = {
+            "min_bill": min(denoms) if denoms else 1,
+            "gcd": math.gcd(*denoms) if denoms else 1,
+        }
+    return rules
+
+
+def _serialize_pos_payment_methods(include_inactive: bool = True) -> List[Dict[str, Any]]:
+    """Serializa formas de pago enriquecidas con URLs de imagen WebP para terminales Xion-POS."""
+    items = payment_methods_db if include_inactive else [pm for pm in payment_methods_db if pm.get("is_active", True)]
+    serialized: List[Dict[str, Any]] = []
+    for pm in items:
+        img_u = pm.get("image_url") or ""
+        serialized.append({
+            "id": pm.get("id") or pm.get("code"),
+            "name": pm.get("name") or "Método de Pago",
+            "code": pm.get("code") or "",
+            "currency": pm.get("currency") or "VES",
+            "is_digital": bool(pm.get("is_digital", False)),
+            "applies_igtf": bool(pm.get("applies_igtf", False)),
+            "requires_reference": bool(pm.get("requires_reference", False)),
+            "allow_decimals": bool(pm.get("allow_decimals", True)),
+            "is_active": bool(pm.get("is_active", True)),
+            "is_system": bool(pm.get("is_system", False)),
+            "image_url": img_u,
+            "image_id": extract_image_id(img_u) or "",
+            "thumb_url": resolve_variant_url(img_u, "thumb") or "",
+            "medium_url": resolve_variant_url(img_u, "medium") or "",
+        })
+    return serialized
+
+
 def _validate_cash_divisibility(amount: float, currency: str, cash_denoms: Dict[str, List[int]], label: str = "Pago") -> None:
     """Valida que un monto en efectivo sea múltiplo entero del GCD de las denominaciones activas."""
     curr = (currency or "USD").upper()
@@ -6754,8 +6791,8 @@ async def pos_sync_bootstrap(
     if not target_cr and resolved_branch_id:
         target_cr = next((c for c in cash_registers_db if c.get("branch_id") == resolved_branch_id), None)
 
-    # 5. Métodos de pago activos
-    active_payment_methods = [pm for pm in payment_methods_db if pm.get("is_active", True)]
+    # 5. Métodos de pago (incluye inactivos para propagar desactivaciones a POS)
+    active_payment_methods = _serialize_pos_payment_methods(include_inactive=True)
 
     # 6. Catálogo de productos para POS filtrados por business_id
     pos_products = []
@@ -7008,6 +7045,7 @@ async def pos_sync_bootstrap(
         "status": "BOOTSTRAP_SUCCESS",
         "server_timestamp": datetime.utcnow().isoformat(),
         "cash_denominations": cash_denoms,
+        "cash_rules": _compute_cash_rules(cash_denoms),
         "business": {
             "id": resolved_biz_id,
             "name": biz_name,
@@ -7288,6 +7326,7 @@ async def pos_sync_delta(
         "status": "DELTA_SUCCESS",
         "server_timestamp": datetime.utcnow().isoformat(),
         "cash_denominations": cash_denoms,
+        "cash_rules": _compute_cash_rules(cash_denoms),
         "exchange_rate": {
             "rate": store_rate,
             "currency": "VES",
@@ -7295,10 +7334,173 @@ async def pos_sync_delta(
             "symbol": "Bs.",
             "updated_at": datetime.utcnow().isoformat()
         },
+        "payment_methods": _serialize_pos_payment_methods(include_inactive=True),
         "products_updated": delta_products,
         "suppliers": delta_suppliers,
         "purchases": delta_purchases,
         "clients": delta_clients,
+    }
+
+
+@api_router.get("/pos/sync/payment-config")
+async def pos_sync_payment_config(
+    authorization: Optional[str] = Header(None),
+    x_device_token: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Endpoint dedicado de Pull para sincronizar Métodos de Pago y Configuración de Billetes (USD/VES)
+    hacia terminales Xion-POS sin descargar todo el catálogo de productos.
+    """
+    verify_system_operational()
+    token_str = x_device_token or authorization
+    claims: Dict[str, Any] = {}
+    if token_str:
+        clean_tok = token_str.replace("Bearer ", "").strip()
+        claims = decode_access_token(clean_tok) or {}
+
+    resolved_biz_id = x_business_id or claims.get("business_id")
+    if not resolved_biz_id:
+        b_res = await db.execute(select(BusinessModel.id).order_by(BusinessModel.created_at.asc()).limit(1))
+        resolved_biz_id = b_res.scalar_one_or_none() or "biz-25735853bd36"
+
+    cash_denoms = await _get_business_cash_denominations(resolved_biz_id, db)
+    return {
+        "status": "PAYMENT_CONFIG_SUCCESS",
+        "business_id": resolved_biz_id,
+        "server_timestamp": datetime.utcnow().isoformat(),
+        "payment_methods": _serialize_pos_payment_methods(include_inactive=True),
+        "cash_denominations": cash_denoms,
+        "cash_rules": _compute_cash_rules(cash_denoms),
+    }
+
+
+@api_router.put("/pos/sync/payment-config/denominations")
+async def pos_sync_update_denominations(
+    payload: CashDenominationsSchema,
+    authorization: Optional[str] = Header(None),
+    x_device_token: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Sincronización POS -> Cloud de la configuración de billetes (USD/VES).
+    Valida listas no vacías de enteros positivos sin duplicados y persiste en PostgreSQL.
+    """
+    verify_system_operational()
+    token_str = x_device_token or authorization
+    claims: Dict[str, Any] = {}
+    if token_str:
+        clean_tok = token_str.replace("Bearer ", "").strip()
+        claims = decode_access_token(clean_tok) or {}
+
+    resolved_biz_id = x_business_id or claims.get("business_id")
+    if not resolved_biz_id:
+        b_res = await db.execute(select(BusinessModel.id).order_by(BusinessModel.created_at.asc()).limit(1))
+        resolved_biz_id = b_res.scalar_one_or_none()
+
+    denoms_dict = {"USD": payload.USD, "VES": payload.VES}
+    global_settings["cash_denominations"] = denoms_dict
+
+    try:
+        setting = None
+        if resolved_biz_id:
+            res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == resolved_biz_id))
+            setting = res.scalar_one_or_none()
+        if not setting and resolved_biz_id:
+            setting = SystemSettingsModel(
+                business_id=resolved_biz_id,
+                current_exchange_rate_bs=global_settings["current_exchange_rate_bs"],
+                tax_rate=global_settings["tax_rate"],
+                enable_taxes=global_settings["enable_taxes"],
+                auto_sync_pos=global_settings["auto_sync_pos"],
+                currency_symbol=global_settings["currency_symbol"],
+                cash_denominations=denoms_dict,
+                updated_at=datetime.utcnow()
+            )
+            db.add(setting)
+        elif setting:
+            setting.cash_denominations = denoms_dict
+            setting.updated_at = datetime.utcnow()
+
+        if setting:
+            await db.commit()
+            await db.refresh(setting)
+    except Exception as e:
+        await db.rollback()
+        logger.error(f"[POS_SYNC_DENOMS] Error persistiendo billetes desde POS: {e}")
+        raise HTTPException(status_code=500, detail=f"Error persistiendo denominaciones: {str(e)}")
+
+    return {
+        "status": "SYNC_DENOMINATIONS_SUCCESS",
+        "business_id": resolved_biz_id,
+        "server_timestamp": datetime.utcnow().isoformat(),
+        "cash_denominations": denoms_dict,
+        "cash_rules": _compute_cash_rules(denoms_dict),
+    }
+
+
+@api_router.post("/pos/sync/payment-methods/push")
+async def pos_sync_push_payment_methods(
+    payload: dict = Body(...),
+    authorization: Optional[str] = Header(None),
+    x_device_token: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
+):
+    """
+    Sincronización POS -> Cloud de formas de pago creadas o actualizadas localmente.
+    Realiza upsert idempotente por `code`.
+    """
+    verify_system_operational()
+    incoming = payload.get("payment_methods", [])
+    if not isinstance(incoming, list):
+        raise HTTPException(status_code=422, detail="El campo 'payment_methods' debe ser una lista.")
+
+    synced_codes: List[str] = []
+    now_str = datetime.utcnow().isoformat()
+    for pm in incoming:
+        code = str(pm.get("code") or "").strip().lower()
+        name = str(pm.get("name") or "").strip()
+        if not code or not name:
+            continue
+        existing = next((x for x in payment_methods_db if str(x.get("code", "")).lower() == code), None)
+        raw_img = str(pm.get("image_url") or "").strip()
+        safe_img = raw_img if (raw_img.startswith("http://") or raw_img.startswith("https://")) else None
+        if existing:
+            existing["name"] = name
+            existing["currency"] = str(pm.get("currency") or existing.get("currency") or "VES").upper()
+            existing["is_digital"] = bool(pm.get("is_digital", existing.get("is_digital", False)))
+            existing["applies_igtf"] = bool(pm.get("applies_igtf", existing.get("applies_igtf", False)))
+            existing["requires_reference"] = bool(pm.get("requires_reference", existing.get("requires_reference", False)))
+            existing["allow_decimals"] = bool(pm.get("allow_decimals", existing.get("allow_decimals", True)))
+            existing["is_active"] = bool(pm.get("is_active", existing.get("is_active", True)))
+            if safe_img:
+                existing["image_url"] = safe_img
+            existing["updated_at"] = now_str
+        else:
+            payment_methods_db.append({
+                "id": pm.get("id") or f"pm-{uuid.uuid4().hex[:8]}",
+                "name": name,
+                "code": code,
+                "currency": str(pm.get("currency") or "VES").upper(),
+                "is_digital": bool(pm.get("is_digital", False)),
+                "applies_igtf": bool(pm.get("applies_igtf", False)),
+                "requires_reference": bool(pm.get("requires_reference", False)),
+                "allow_decimals": bool(pm.get("allow_decimals", True)),
+                "is_active": bool(pm.get("is_active", True)),
+                "is_system": False,
+                "image_url": safe_img,
+                "created_at": now_str,
+                "updated_at": now_str,
+            })
+        synced_codes.append(code)
+
+    return {
+        "status": "PAYMENT_METHODS_SYNCED",
+        "synced_codes": synced_codes,
+        "payment_methods": _serialize_pos_payment_methods(include_inactive=True),
+        "server_timestamp": now_str,
     }
 
 

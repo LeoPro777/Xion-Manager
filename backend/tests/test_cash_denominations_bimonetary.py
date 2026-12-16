@@ -179,6 +179,45 @@ async def _run_bimonetary_tests():
         })
         assert r_sale_ok.status_code == 201, r_sale_ok.text
 
+        # 7. Endpoints dedicados de sincronización de formas de pago y billetes
+        r_pc = await client.get("/api/v1/pos/sync/payment-config", headers=headers)
+        assert r_pc.status_code == 200, r_pc.text
+        pc_data = r_pc.json()
+        assert pc_data["cash_denominations"] == {"USD": [5, 10, 20, 50, 100], "VES": [10, 20, 50, 100, 200, 500]}
+        assert pc_data["cash_rules"]["USD"] == {"min_bill": 5, "gcd": 5}
+        assert pc_data["cash_rules"]["VES"] == {"min_bill": 10, "gcd": 10}
+        assert isinstance(pc_data["payment_methods"], list) and len(pc_data["payment_methods"]) > 0
+
+        # Push de billetes desde POS
+        r_pos_den = await client.put(
+            "/api/v1/pos/sync/payment-config/denominations",
+            headers=headers,
+            json={"USD": [1, 5, 10, 20, 50, 100], "VES": [5, 10, 20, 50, 100, 200, 500]},
+        )
+        assert r_pos_den.status_code == 200, r_pos_den.text
+        assert r_pos_den.json()["cash_rules"]["USD"]["min_bill"] == 1
+
+        # Push de método de pago desde POS + verificar en delta
+        r_pm_push = await client.post(
+            "/api/v1/pos/sync/payment-methods/push",
+            headers=headers,
+            json={"payment_methods": [{
+                "code": "zelle_pos_test",
+                "name": "Zelle Caja",
+                "currency": "USD",
+                "is_digital": True,
+                "applies_igtf": True,
+                "requires_reference": True,
+                "is_active": True,
+            }]},
+        )
+        assert r_pm_push.status_code == 200, r_pm_push.text
+        assert "zelle_pos_test" in r_pm_push.json()["synced_codes"]
+
+        r_delta_pm = await client.get(f"/api/v1/pos/sync/delta?branch_id={branch_id}", headers=headers)
+        assert r_delta_pm.status_code == 200
+        assert any(pm["code"] == "zelle_pos_test" for pm in r_delta_pm.json()["payment_methods"])
+
     await engine.dispose()
 
 
