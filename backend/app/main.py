@@ -137,40 +137,44 @@ async def on_startup():
             await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_staff_pairings_code ON staff_pairings (pairing_code);"))
             await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_staff_pairings_status ON staff_pairings (status);"))
 
-            # 2.1. Crear tabla de vinculación de cajas POS y columnas de dispositivo si no existen
-            try:
-                await conn.execute(text("ALTER TABLE cash_registers ADD COLUMN IF NOT EXISTS device_token TEXT;"))
-                await conn.execute(text("ALTER TABLE cash_registers ADD COLUMN IF NOT EXISTS paired_at TIMESTAMP WITHOUT TIME ZONE;"))
-                await conn.execute(text("ALTER TABLE cash_registers ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP WITHOUT TIME ZONE;"))
-                await conn.execute(text("ALTER TABLE inventory_transactions ADD COLUMN IF NOT EXISTS business_id VARCHAR(36);"))
-                await conn.execute(text("ALTER TABLE inventory_transactions ADD COLUMN IF NOT EXISTS branch_id VARCHAR(36);"))
-                await conn.execute(text("ALTER TABLE inventory_transactions ADD COLUMN IF NOT EXISTS user_id VARCHAR(36);"))
-                await conn.execute(text("ALTER TABLE inventory_transactions ADD COLUMN IF NOT EXISTS terminal_id VARCHAR(64);"))
-                await conn.execute(text("ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS identification_number VARCHAR(50);"))
-                await conn.execute(text("ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS payment_terms VARCHAR(100);"))
-                await conn.execute(text("ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS notes TEXT;"))
-                await conn.execute(text("ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS version INTEGER DEFAULT 1;"))
-                await conn.execute(text("ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP WITHOUT TIME ZONE;"))
-                await conn.execute(text("ALTER TABLE purchases ADD COLUMN IF NOT EXISTS version INTEGER DEFAULT 1;"))
-                await conn.execute(text("ALTER TABLE purchases ADD COLUMN IF NOT EXISTS is_synced BOOLEAN DEFAULT FALSE;"))
-                await conn.execute(text("ALTER TABLE purchase_items ADD COLUMN IF NOT EXISTS unit_cost_usd NUMERIC(12, 4);"))
-                await conn.execute(text("ALTER TABLE purchase_items ADD COLUMN IF NOT EXISTS total_cost_usd NUMERIC(14, 2);"))
-                await conn.execute(text("ALTER TABLE purchase_items ADD COLUMN IF NOT EXISTS product_name VARCHAR(255);"))
-                await conn.execute(text("ALTER TABLE supplier_payables_ledger ADD COLUMN IF NOT EXISTS version INTEGER DEFAULT 1;"))
-                # Bimonetary cash denominations & Xion-POS compatibility
-                await conn.execute(text("""ALTER TABLE business_settings ADD COLUMN IF NOT EXISTS cash_denominations JSONB DEFAULT '{"USD": [1, 2, 5, 10, 20, 50, 100], "VES": [5, 10, 20, 50, 100, 200, 500]}'::jsonb;"""))
-                await conn.execute(text("ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS change_amount NUMERIC(14, 2) DEFAULT 0.0;"))
-                await conn.execute(text("ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS change_currency VARCHAR(10);"))
-                await conn.execute(text("ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS change_method VARCHAR(30);"))
-                await conn.execute(text("ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS exchange_rate_snapshot NUMERIC(12, 4);"))
-                await conn.execute(text("ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS bill_serials JSONB;"))
-                await conn.execute(text("ALTER TABLE cash_sessions ADD COLUMN IF NOT EXISTS opening_balance_ves NUMERIC(14, 2) DEFAULT 0.0;"))
-                await conn.execute(text("ALTER TABLE cash_sessions ADD COLUMN IF NOT EXISTS closing_balance_ves NUMERIC(14, 2) DEFAULT 0.0;"))
-                await conn.execute(text("ALTER TABLE cash_sessions ADD COLUMN IF NOT EXISTS expected_cash_usd NUMERIC(12, 2) DEFAULT 0.0;"))
-                await conn.execute(text("ALTER TABLE cash_sessions ADD COLUMN IF NOT EXISTS expected_cash_ves NUMERIC(14, 2) DEFAULT 0.0;"))
-                await conn.execute(text("ALTER TABLE cash_sessions ADD COLUMN IF NOT EXISTS cash_count_details JSONB;"))
-            except Exception:
-                pass
+            # 2.1. Migraciones aditivas idempotentes (cada sentencia en su propia transacción para evitar InFailedSqlTransaction)
+            additive_alters = [
+                "ALTER TABLE cash_registers ADD COLUMN IF NOT EXISTS device_token TEXT;",
+                "ALTER TABLE cash_registers ADD COLUMN IF NOT EXISTS paired_at TIMESTAMP WITHOUT TIME ZONE;",
+                "ALTER TABLE cash_registers ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP WITHOUT TIME ZONE;",
+                "ALTER TABLE inventory_transactions ADD COLUMN IF NOT EXISTS business_id VARCHAR(36);",
+                "ALTER TABLE inventory_transactions ADD COLUMN IF NOT EXISTS branch_id VARCHAR(36);",
+                "ALTER TABLE inventory_transactions ADD COLUMN IF NOT EXISTS user_id VARCHAR(36);",
+                "ALTER TABLE inventory_transactions ADD COLUMN IF NOT EXISTS terminal_id VARCHAR(64);",
+                "ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS identification_number VARCHAR(50);",
+                "ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS payment_terms VARCHAR(100);",
+                "ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS notes TEXT;",
+                "ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS version INTEGER DEFAULT 1;",
+                "ALTER TABLE suppliers ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP WITHOUT TIME ZONE;",
+                "ALTER TABLE purchases ADD COLUMN IF NOT EXISTS version INTEGER DEFAULT 1;",
+                "ALTER TABLE purchases ADD COLUMN IF NOT EXISTS is_synced BOOLEAN DEFAULT FALSE;",
+                "ALTER TABLE purchase_items ADD COLUMN IF NOT EXISTS unit_cost_usd NUMERIC(12, 4);",
+                "ALTER TABLE purchase_items ADD COLUMN IF NOT EXISTS total_cost_usd NUMERIC(14, 2);",
+                "ALTER TABLE purchase_items ADD COLUMN IF NOT EXISTS product_name VARCHAR(255);",
+                "ALTER TABLE supplier_payables_ledger ADD COLUMN IF NOT EXISTS version INTEGER DEFAULT 1;",
+                """ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS cash_denominations JSONB DEFAULT '{"USD": [1, 2, 5, 10, 20, 50, 100], "VES": [5, 10, 20, 50, 100, 200, 500]}'::jsonb;""",
+                "ALTER TABLE public.sale_payments ADD COLUMN IF NOT EXISTS change_amount NUMERIC(14, 2) DEFAULT 0.0;",
+                "ALTER TABLE public.sale_payments ADD COLUMN IF NOT EXISTS change_currency VARCHAR(10);",
+                "ALTER TABLE public.sale_payments ADD COLUMN IF NOT EXISTS change_method VARCHAR(30);",
+                "ALTER TABLE public.sale_payments ADD COLUMN IF NOT EXISTS exchange_rate_snapshot NUMERIC(12, 4);",
+                "ALTER TABLE public.sale_payments ADD COLUMN IF NOT EXISTS bill_serials JSONB;",
+                "ALTER TABLE public.cash_sessions ADD COLUMN IF NOT EXISTS opening_balance_ves NUMERIC(14, 2) DEFAULT 0.0;",
+                "ALTER TABLE public.cash_sessions ADD COLUMN IF NOT EXISTS closing_balance_ves NUMERIC(14, 2) DEFAULT 0.0;",
+                "ALTER TABLE public.cash_sessions ADD COLUMN IF NOT EXISTS expected_cash_usd NUMERIC(12, 2) DEFAULT 0.0;",
+                "ALTER TABLE public.cash_sessions ADD COLUMN IF NOT EXISTS expected_cash_ves NUMERIC(14, 2) DEFAULT 0.0;",
+                "ALTER TABLE public.cash_sessions ADD COLUMN IF NOT EXISTS cash_count_details JSONB;",
+            ]
+            for alter_sql in additive_alters:
+                try:
+                    async with engine.begin() as mig_conn:
+                        await mig_conn.execute(text(alter_sql))
+                except Exception as mig_err:
+                    print(f"[STARTUP] Migration note ({alter_sql[:55]}...): {mig_err}")
 
             await conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS cash_register_pairings (
