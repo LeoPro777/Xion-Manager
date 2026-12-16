@@ -306,13 +306,43 @@ export interface AccountStatus {
   };
 }
 
+export interface DashboardBranchPerformance {
+  id: string;
+  name: string;
+  address: string;
+  latitude: number;
+  longitude: number;
+  is_active: boolean;
+  active_cash_registers_count: number;
+  today_sales_usd: number;
+  today_sales_bs: number;
+  today_transactions: number;
+  month_sales_usd: number;
+  status: string;
+}
+
+export interface DashboardTrendPoint {
+  date: string;
+  label: string;
+  total_usd: number;
+  total_bs: number;
+  transactions: number;
+}
+
 export interface DashboardMetrics {
   total_sales: number;
+  total_sales_bs?: number;
   gross_income: number;
+  gross_income_bs?: number;
+  month_transaction_count?: number;
   avg_margin: number;
   transaction_count: number;
+  avg_ticket_usd?: number;
   sales_change_pct: number;
   transactions_change_pct: number;
+  exchange_rate?: number;
+  branch_performance?: DashboardBranchPerformance[];
+  sales_trend?: DashboardTrendPoint[];
 }
 
 export interface PurchaseInvoice {

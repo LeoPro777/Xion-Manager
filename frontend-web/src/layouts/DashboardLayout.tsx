@@ -142,19 +142,43 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
     };
   }, [activeTab]);
 
-  const navItems = [
-    { id: 'dashboard', label: 'Panel Principal', icon: LayoutDashboard },
-    { id: 'sales', label: 'Ventas y Facturación', icon: ShoppingBag },
-    { id: 'branches', label: 'Sucursales y Cajas', icon: Store },
-    { id: 'inventory', label: 'Inventario y Traslados', icon: Package },
-    { id: 'purchases', label: 'Compras y Proveedores', icon: ShoppingCart },
-    { id: 'payment-methods', label: 'Métodos de Pago', icon: Coins },
-    { id: 'payment-reports', label: 'Reportes de Pago', icon: Receipt },
-    { id: 'users', label: 'Usuarios y Accesos', icon: Users },
-    { id: 'clients', label: 'Clientes y Créditos', icon: UserCheck },
-    { id: 'audit', label: 'Auditoría y Bitácoras', icon: ShieldCheck },
-    { id: 'reports', label: 'Centro de Reportes', icon: FileSpreadsheet },
+  const navSections = [
+    {
+      title: 'OPERACIÓN',
+      items: [
+        { id: 'dashboard', label: 'Panel Principal', icon: LayoutDashboard },
+        { id: 'sales', label: 'Ventas y Facturación', icon: ShoppingBag },
+        { id: 'branches', label: 'Sucursales y Cajas', icon: Store },
+        { id: 'inventory', label: 'Inventario y Traslados', icon: Package },
+      ],
+    },
+    {
+      title: 'ADMINISTRACIÓN',
+      items: [
+        { id: 'purchases', label: 'Compras y Proveedores', icon: ShoppingCart },
+        { id: 'payment-methods', label: 'Métodos de Pago', icon: Coins },
+        { id: 'payment-reports', label: 'Reportes de Pago', icon: Receipt },
+        { id: 'clients', label: 'Clientes y Créditos', icon: UserCheck },
+        { id: 'reports', label: 'Centro de Reportes', icon: FileSpreadsheet },
+      ],
+    },
+    {
+      title: 'SISTEMA',
+      items: [
+        { id: 'users', label: 'Usuarios y Accesos', icon: Users },
+        { id: 'audit', label: 'Auditoría y Bitácoras', icon: ShieldCheck },
+      ],
+    },
   ];
+
+  const todayFormatted = (() => {
+    const raw = new Date().toLocaleDateString('es-ES', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'short',
+    });
+    return raw.charAt(0).toUpperCase() + raw.slice(1);
+  })();
 
   const tabTitles: Record<string, string> = {
     dashboard: 'Panel Principal',
@@ -202,86 +226,90 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
   return (
     <div className="flex h-screen bg-slate-950 overflow-hidden text-slate-100">
       {/* Sidebar Navigation */}
-      <aside className={`hidden md:flex ${isCollapsed ? 'w-20' : 'w-64'} glass-panel border-r border-slate-800/60 flex-col justify-between z-20 transition-all duration-300`}>
+      <aside className={`hidden md:flex ${isCollapsed ? 'w-20' : 'w-60'} bg-slate-900 border-r border-slate-800/80 flex-col justify-between z-20 transition-all duration-200`}>
         <div>
           {/* Logo Header */}
-          <div className="p-4 border-b border-slate-800/60 flex items-center justify-between min-h-[73px]">
-            <div className="flex items-center gap-3 overflow-hidden">
-              <div className="w-10 h-10 shrink-0 rounded-xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center font-black text-xl shadow-lg shadow-cyan-500/20 text-white">
+          <div className="px-4 h-16 border-b border-slate-800/70 flex items-center justify-between">
+            <div className="flex items-center gap-2.5 overflow-hidden">
+              <div className="w-8 h-8 shrink-0 rounded-lg bg-gradient-to-tr from-sky-500 to-cyan-400 flex items-center justify-center font-black text-sm text-slate-950">
                 X
               </div>
               {!isCollapsed && (
-                <div className="truncate">
-                  <h1 className="font-extrabold text-base tracking-wide bg-gradient-to-r from-white to-slate-300 bg-clip-text text-transparent truncate">
-                    XION-MANAGER
-                  </h1>
-                  <p className="text-[10px] text-cyan-400 font-medium tracking-wider uppercase truncate">
-                    Control Multi-Sucursal
-                  </p>
-                </div>
+                <h1 className="font-bold text-sm tracking-wider text-slate-100 truncate">
+                  XION MANAGER
+                </h1>
               )}
             </div>
             <button
               onClick={() => setIsCollapsed(!isCollapsed)}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-slate-800/80 transition-colors"
+              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-200 hover:bg-slate-800/60 transition-colors"
               title={isCollapsed ? "Expandir menú" : "Contraer menú"}
             >
-              {isCollapsed ? <ChevronRight className="w-5 h-5" /> : <ChevronLeft className="w-5 h-5" />}
+              {isCollapsed ? <ChevronRight className="w-4 h-4" /> : <ChevronLeft className="w-4 h-4" />}
             </button>
           </div>
 
-          {/* Navigation Links */}
-          <nav className="p-3 space-y-1 mt-2 max-h-[calc(100vh-160px)] overflow-y-auto">
-            {navItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeTab === item.id;
-              const isItemLocked = isSuspended && item.id !== 'billing';
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => setActiveTab(item.id)}
-                  title={isCollapsed ? (isItemLocked ? `${item.label} (Bloqueado por suspensión)` : item.label) : undefined}
-                  className={`w-full flex items-center ${isCollapsed ? 'justify-center px-0' : 'gap-3 px-3.5'} py-2.5 rounded-xl text-sm font-medium transition-all duration-200 relative ${isActive
-                      ? 'bg-gradient-to-r from-cyan-500/20 to-blue-500/10 text-cyan-400 border border-cyan-500/30 shadow-md shadow-cyan-500/5'
-                      : isItemLocked
-                      ? 'text-slate-500 hover:text-slate-300 hover:bg-slate-900/40'
-                      : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
-                    }`}
-                >
-                  <Icon className={`w-5 h-5 shrink-0 ${isActive ? 'text-cyan-400' : isItemLocked ? 'text-slate-500' : 'text-slate-400'}`} />
-                  {!isCollapsed && (
-                    <div className="flex-1 flex items-center justify-between overflow-hidden">
-                      <span className="truncate">{item.label}</span>
-                      {isItemLocked && <Lock className="w-3.5 h-3.5 text-rose-500/70 shrink-0 ml-1.5" />}
-                    </div>
-                  )}
-                  {isCollapsed && isItemLocked && (
-                    <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-slate-950" />
-                  )}
-                </button>
-              );
-            })}
+          {/* Grouped Navigation Links */}
+          <nav className="px-3 py-4 space-y-5 max-h-[calc(100vh-140px)] overflow-y-auto">
+            {navSections.map((section) => (
+              <div key={section.title} className="space-y-1">
+                {!isCollapsed && (
+                  <p className="px-3 pb-1 text-[10px] font-semibold tracking-[0.12em] text-slate-500 uppercase">
+                    {section.title}
+                  </p>
+                )}
+                {section.items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  const isItemLocked = isSuspended && item.id !== 'billing';
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => setActiveTab(item.id)}
+                      title={isCollapsed ? (isItemLocked ? `${item.label} (Bloqueado por suspensión)` : item.label) : undefined}
+                      className={`w-full flex items-center ${isCollapsed ? 'justify-center px-0' : 'gap-2.5 px-3'} py-2 rounded-lg text-[13px] font-medium transition-colors relative ${isActive
+                          ? 'bg-slate-800/70 text-slate-100 before:content-[""] before:absolute before:left-0 before:top-1.5 before:bottom-1.5 before:w-0.5 before:rounded-full before:bg-cyan-400'
+                          : isItemLocked
+                          ? 'text-slate-600 hover:text-slate-400 hover:bg-slate-800/30'
+                          : 'text-slate-400 hover:text-slate-200 hover:bg-slate-800/40'
+                        }`}
+                    >
+                      <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-cyan-400' : isItemLocked ? 'text-slate-600' : 'text-slate-400'}`} />
+                      {!isCollapsed && (
+                        <div className="flex-1 flex items-center justify-between overflow-hidden">
+                          <span className="truncate">{item.label}</span>
+                          {isItemLocked && <Lock className="w-3 h-3 text-rose-500/70 shrink-0 ml-1.5" />}
+                        </div>
+                      )}
+                      {isCollapsed && isItemLocked && (
+                        <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-slate-950" />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            ))}
           </nav>
         </div>
 
         {/* Footer Business Context */}
-        <div className="p-4 border-t border-slate-800/60 bg-slate-900/40">
+        <div className="p-3.5 border-t border-slate-800/70">
           <div className={`flex items-center ${isCollapsed ? 'flex-col gap-3' : 'justify-between'}`}>
             <div className="flex items-center gap-2.5 overflow-hidden">
-              <div className="w-8 h-8 shrink-0 rounded-lg bg-slate-800 flex items-center justify-center text-slate-300">
+              <div className="w-8 h-8 shrink-0 rounded-lg bg-slate-800/80 border border-slate-700/60 flex items-center justify-center text-slate-400">
                 <Building2 className="w-4 h-4" />
               </div>
               {!isCollapsed && (
-                <div className="truncate max-w-[110px]">
-                  <p className="text-xs font-bold text-slate-200 truncate">Comercial Xion C.A.</p>
-                  <p className="text-[10px] text-slate-400 truncate">{currentUser.branch_name || 'Corporativo'}</p>
+                <div className="truncate max-w-[130px]">
+                  <p className="text-xs font-semibold text-slate-200 truncate">Comercial Xion C.A.</p>
+                  <p className="text-[11px] text-slate-500 truncate">{currentUser.branch_name || 'Principal - Xion'}</p>
                 </div>
               )}
             </div>
             <button
               onClick={onLogout}
               title="Cerrar sesión"
-              className="text-slate-400 hover:text-rose-400 transition-colors p-1.5 rounded-lg hover:bg-slate-800"
+              className="text-slate-500 hover:text-rose-400 transition-colors p-1.5 rounded-lg hover:bg-slate-800/60"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -290,32 +318,32 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
       </aside>
 
       {/* Main Container */}
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
-        {/* Topbar - Order & Layout Optimized for Mobile & Desktop */}
-        <header className="h-14 sm:h-20 glass-panel border-b border-slate-800/60 px-2.5 sm:px-8 flex items-center justify-between z-30 shrink-0">
+      <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative bg-slate-950">
+        {/* Topbar - Minimalist & Clean */}
+        <header className="h-14 sm:h-16 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/70 px-3 sm:px-6 flex items-center justify-between z-30 shrink-0">
           {/* Left Title & Subtitle */}
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
-            <div className="md:hidden w-7 h-7 shrink-0 rounded-lg bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center font-black text-xs shadow-md shadow-cyan-500/20 text-white">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="md:hidden w-7 h-7 shrink-0 rounded-lg bg-gradient-to-tr from-sky-500 to-cyan-400 flex items-center justify-center font-black text-xs text-slate-950">
               X
             </div>
             <div className="truncate min-w-0">
-              <h1 className="text-sm sm:text-2xl font-bold text-slate-100 truncate">
+              <h1 className="text-sm sm:text-lg font-semibold text-slate-100 tracking-tight truncate leading-tight">
                 {tabTitles[activeTab] || 'Panel Principal'}
               </h1>
-              <p className="text-[10px] sm:text-xs text-slate-400 truncate hidden xs:block">
-                {currentUser.branch_name || 'Comercial Xion C.A.'}
+              <p className="text-[11px] text-slate-500 truncate hidden xs:block">
+                {activeTab === 'dashboard' ? `Resumen operativo · ${todayFormatted}` : (currentUser.branch_name || 'Comercial Xion C.A.')}
               </p>
             </div>
           </div>
 
-          {/* Right Action Icons & Dropdowns - Parity Sequence */}
-          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+          {/* Right Action Icons & Dropdowns */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
 
-            {/* 1. Tasa Cambiaria Oficial */}
-            <div className="flex items-center gap-1 rounded-lg sm:rounded-xl bg-slate-900/80 px-2 py-1 sm:px-3.5 sm:py-2 border border-slate-800 shadow-sm whitespace-nowrap">
-              <span className="text-[10px] sm:text-xs font-medium text-slate-400 hidden xs:inline">Tasa:</span>
-              <span className="font-mono text-[11px] sm:text-base font-bold text-cyan-400">
-                {exchangeRate.toFixed(2)} Bs
+            {/* 1. Tasa Cambiaria Oficial (Pill Minimalista) */}
+            <div className="flex items-center gap-1.5 rounded-full bg-cyan-500/10 px-2.5 py-1 sm:px-3 sm:py-1.5 border border-cyan-500/20 whitespace-nowrap">
+              <span className="text-[11px] font-medium text-cyan-400/90 hidden xs:inline">BCV ·</span>
+              <span className="font-mono text-[11px] sm:text-xs font-semibold text-cyan-300">
+                {exchangeRate.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs
               </span>
             </div>
 

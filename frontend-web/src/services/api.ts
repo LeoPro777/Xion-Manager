@@ -720,11 +720,13 @@ export const api = {
   },
 
   // 1. Dashboard
-  async getDashboardMetrics(branchId?: string): Promise<DashboardMetrics> {
+  async getDashboardMetrics(branchId?: string, days: number = 7): Promise<DashboardMetrics> {
     try {
-      const url = branchId && branchId !== 'all'
-        ? `/api/v1/dashboard/metrics?branch_id=${encodeURIComponent(branchId)}`
-        : '/api/v1/dashboard/metrics';
+      const params = new URLSearchParams();
+      if (branchId && branchId !== 'all') params.append('branch_id', branchId);
+      if (days) params.append('days', String(days));
+      const qs = params.toString();
+      const url = qs ? `/api/v1/dashboard/metrics?${qs}` : '/api/v1/dashboard/metrics';
       const res = await fetch(url, {
         headers: authHeaders()
       });
@@ -734,14 +736,19 @@ export const api = {
     } catch {
       // offline fallback
     }
-    const totalSales = mockCashRegisters.reduce((acc, r) => acc + (r.today_sales_total || 0), 0);
     return {
-      total_sales: totalSales,
-      gross_income: totalSales,
+      total_sales: 0,
+      total_sales_bs: 0,
+      gross_income: 0,
+      gross_income_bs: 0,
+      month_transaction_count: 0,
       avg_margin: 0,
       transaction_count: 0,
+      avg_ticket_usd: 0,
       sales_change_pct: 0,
-      transactions_change_pct: 0
+      transactions_change_pct: 0,
+      branch_performance: [],
+      sales_trend: []
     };
   },
 

@@ -44,37 +44,36 @@
   }
 
   .dark {
-    /* Dark Theme Cyan/Teal Palette - High Luminance & Glow on Dark Slate */
+    /* Minimalist Professional Dark Palette (Deep Matte Obsidian + Hairline Borders + Subtle Cyan Accent) */
     --cyan-50: #ecfeff;
     --cyan-100: #cffafe;
     --cyan-200: #a5f3fc;
-    --cyan-300: #67e8f9; /* WCAG AAA on dark (>10:1) */
-    --cyan-400: #22d3ee; /* Electric Cyan - 9.4:1 contrast on #0F172A */
-    --cyan-500: #06b6d4;
-    --cyan-600: #0891b2;
-    --cyan-700: #0e7490;
-    --cyan-800: #155e75;
-    --cyan-900: #164e63;
+    --cyan-300: #67e8f9;
+    --cyan-400: #38bdf8;
+    --cyan-500: #0ea5e9;
+    --cyan-600: #0284c7;
+    --cyan-700: #0369a1;
+    --cyan-800: #075985;
+    --cyan-900: #0c4a6e;
 
-    /* Dark Theme Slate Palette: Pure Luminescent Whites & Ultra-Bright High Contrast Text */
-    --slate-50-rgb: 255, 255, 255;   /* Pure white (#FFFFFF) - 18.5:1 */
-    --slate-100-rgb: 255, 255, 255;  /* Pure white headings (#FFFFFF) - 18.5:1 */
-    --slate-200-rgb: 248, 250, 252;  /* Ultra-bright body text (#F8FAFC) - 17.2:1 */
-    --slate-300-rgb: 241, 245, 249;  /* Bright white secondary labels (#F1F5F9) - 15.4:1 */
-    --slate-400-rgb: 226, 232, 240;  /* Ultra-bright captions (#E2E8F0) - 13.5:1 (WCAG AAA) */
-    --slate-500-rgb: 203, 213, 225;  /* High-legibility hints (#CBD5E1) - 10.8:1 (WCAG AAA) */
-    --slate-600-rgb: 100, 116, 139;  /* Muted elements */
-    --slate-700-rgb: 51, 65, 85;     /* Interactive hover borders */
-    --slate-800-rgb: 30, 41, 59;     /* Crisp, visible borders (#1E293B) */
-    --slate-900-rgb: 15, 23, 42;     /* Sleek dark card surface (#0F172A) */
-    --slate-950-rgb: 8, 12, 20;      /* Deep midnight canvas (#080C14) */
+    --slate-50-rgb: 248, 250, 252;
+    --slate-100-rgb: 241, 245, 249;  /* Crisp off-white headings */
+    --slate-200-rgb: 226, 232, 240;  /* Primary body text */
+    --slate-300-rgb: 203, 213, 225;  /* Secondary labels */
+    --slate-400-rgb: 148, 163, 184;  /* Muted metadata */
+    --slate-500-rgb: 100, 116, 139;  /* Section headers & subtle hints */
+    --slate-600-rgb: 71, 85, 105;    /* Subtle dividers */
+    --slate-700-rgb: 38, 49, 68;     /* Hover borders */
+    --slate-800-rgb: 26, 34, 48;     /* Hairline card borders (#1A2230) */
+    --slate-900-rgb: 15, 20, 31;     /* Matte card surface (#0F141F) */
+    --slate-950-rgb: 9, 13, 22;      /* Deep matte canvas (#090D16) */
 
-    --glass-panel-bg: rgba(15, 23, 42, 0.88);
-    --glass-panel-border: rgba(255, 255, 255, 0.13);
-    --glass-panel-shadow: 0 8px 32px -4px rgba(0, 0, 0, 0.5), 0 2px 8px -2px rgba(0, 0, 0, 0.3);
-    --glass-card-bg: rgba(22, 33, 58, 0.70);
-    --glass-card-border: rgba(255, 255, 255, 0.10);
-    --glass-card-shadow: 0 4px 16px -2px rgba(0, 0, 0, 0.35);
+    --glass-panel-bg: #0E131E;
+    --glass-panel-border: rgba(255, 255, 255, 0.075);
+    --glass-panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --glass-card-bg: #111724;
+    --glass-card-border: rgba(255, 255, 255, 0.07);
+    --glass-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
 
     color-scheme: dark;
   }

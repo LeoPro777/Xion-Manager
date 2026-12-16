@@ -2257,29 +2257,201 @@ async def logout(
     return {"status": "success", "message": "Sesión cerrada correctamente"}
 
 
-# 1. Dashboard
+# 1. Dashboard (Conectado 100% a PostgreSQL por negocio y sucursal)
 @api_router.get("/dashboard/metrics")
 async def get_dashboard_metrics(
     branch_id: Optional[str] = None,
+    days: int = Query(7, ge=1, le=90),
     authorization: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
     current_user = await get_optional_current_user(authorization, db)
-    biz_id = current_user.business_id if current_user else None
-    registers = cash_registers_db
+    biz_id = x_business_id or (current_user.business_id if current_user else None)
+    if not biz_id:
+        b_res = await db.execute(select(BusinessModel.id).order_by(BusinessModel.created_at.asc()).limit(1))
+        biz_id = b_res.scalar_one_or_none()
+
+    # 1. Tasa oficial del negocio desde BD
+    exchange_rate = float(global_settings.get("current_exchange_rate_bs", 36.50))
     if biz_id:
-        registers = [r for r in registers if r.get("business_id") == biz_id]
-    if branch_id and branch_id != "all":
-        registers = [r for r in registers if r["branch_id"] == branch_id]
-    total_sales = sum(float(r.get("today_sales_total", 0.0)) for r in registers)
+        set_res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == biz_id))
+        set_obj = set_res.scalar_one_or_none()
+        if set_obj and set_obj.current_exchange_rate_bs:
+            exchange_rate = float(set_obj.current_exchange_rate_bs)
+
+    now_utc = datetime.utcnow()
+    today_start = now_utc.replace(hour=0, minute=0, second=0, microsecond=0)
+    yesterday_start = today_start - timedelta(days=1)
+    month_start = today_start.replace(day=1)
+    trend_start = today_start - timedelta(days=days - 1)
+
+    target_branch_id = branch_id if (branch_id and branch_id != "all") else None
+
+    # 2. Sucursales reales del negocio
+    br_q = select(BranchModel).order_by(BranchModel.created_at.asc())
+    if biz_id:
+        br_q = br_q.where(BranchModel.business_id == biz_id)
+    br_rows = (await db.execute(br_q)).scalars().all()
+
+    # 3. Cajas registradoras activas por sucursal
+    cr_q = select(CashRegisterModel)
+    if biz_id:
+        cr_q = cr_q.where(CashRegisterModel.business_id == biz_id)
+    cr_rows = (await db.execute(cr_q)).scalars().all()
+    active_cr_by_branch: Dict[str, int] = defaultdict(int)
+    for cr in cr_rows:
+        if cr.is_active:
+            active_cr_by_branch[cr.branch_id] += 1
+
+    # 4. Ventas desde el mínimo entre month_start y trend_start
+    min_query_date = min(month_start, trend_start, yesterday_start)
+    sales_q = select(SaleModel).where(
+        SaleModel.created_at >= min_query_date,
+        SaleModel.status.notin_(["cancelled", "refunded"])
+    )
+    if biz_id:
+        sales_q = sales_q.where(SaleModel.business_id == biz_id)
+    all_recent_sales = (await db.execute(sales_q)).scalars().all()
+
+    # Agregar métricas globales/filtradas y por sucursal
+    today_sales_usd = 0.0
+    today_sales_bs = 0.0
+    today_tx_count = 0
+    yesterday_sales_usd = 0.0
+    yesterday_tx_count = 0
+    month_sales_usd = 0.0
+    month_sales_bs = 0.0
+    month_tx_count = 0
+
+    branch_today_usd: Dict[str, float] = defaultdict(float)
+    branch_today_bs: Dict[str, float] = defaultdict(float)
+    branch_today_tx: Dict[str, int] = defaultdict(int)
+    branch_month_usd: Dict[str, float] = defaultdict(float)
+
+    trend_buckets_usd: Dict[str, float] = defaultdict(float)
+    trend_buckets_bs: Dict[str, float] = defaultdict(float)
+    trend_buckets_tx: Dict[str, int] = defaultdict(int)
+
+    for s in all_recent_sales:
+        s_usd = float(s.total_amount_usd or 0.0)
+        s_bs = float(s.total_amount_bs or (s_usd * exchange_rate))
+        s_dt = s.created_at or now_utc
+
+        # Totales por sucursal (para tabla Rendimiento por Sucursal)
+        if s_dt >= today_start:
+            branch_today_usd[s.branch_id] += s_usd
+            branch_today_bs[s.branch_id] += s_bs
+            branch_today_tx[s.branch_id] += 1
+        if s_dt >= month_start:
+            branch_month_usd[s.branch_id] += s_usd
+
+        # Filtro por sucursal seleccionada para KPIs y tendencia
+        if target_branch_id and s.branch_id != target_branch_id:
+            continue
+
+        if s_dt >= today_start:
+            today_sales_usd += s_usd
+            today_sales_bs += s_bs
+            today_tx_count += 1
+        elif yesterday_start <= s_dt < today_start:
+            yesterday_sales_usd += s_usd
+            yesterday_tx_count += 1
+
+        if s_dt >= month_start:
+            month_sales_usd += s_usd
+            month_sales_bs += s_bs
+            month_tx_count += 1
+
+        if s_dt >= trend_start:
+            day_key = s_dt.strftime("%Y-%m-%d")
+            trend_buckets_usd[day_key] += s_usd
+            trend_buckets_bs[day_key] += s_bs
+            trend_buckets_tx[day_key] += 1
+
+    # Variación porcentual vs ayer
+    if yesterday_sales_usd > 0:
+        sales_change_pct = round(((today_sales_usd - yesterday_sales_usd) / yesterday_sales_usd) * 100.0, 1)
+    else:
+        sales_change_pct = 100.0 if today_sales_usd > 0 else 0.0
+
+    if yesterday_tx_count > 0:
+        tx_change_pct = round(((today_tx_count - yesterday_tx_count) / yesterday_tx_count) * 100.0, 1)
+    else:
+        tx_change_pct = 100.0 if today_tx_count > 0 else 0.0
+
+    avg_ticket_usd = round(today_sales_usd / today_tx_count, 2) if today_tx_count > 0 else 0.0
+
+    # 5. Margen promedio real sobre costo de catálogo (ProductModel)
+    prod_q = select(ProductModel.sale_price, ProductModel.cost_price).where(
+        ProductModel.is_active == True,
+        ProductModel.deleted_at.is_(None),
+        ProductModel.sale_price > 0
+    )
+    if biz_id:
+        prod_q = prod_q.where(ProductModel.business_id == biz_id)
+    prod_rows = (await db.execute(prod_q)).all()
+    margins: List[float] = []
+    for sp, cp in prod_rows:
+        sp_f = float(sp or 0.0)
+        cp_f = float(cp or 0.0)
+        if sp_f > 0:
+            margins.append(((sp_f - cp_f) / sp_f) * 100.0)
+    avg_margin = round(sum(margins) / len(margins), 1) if margins else 0.0
+
+    # 6. Construir serie de tendencia continua (últimos N días)
+    month_names_es = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+    sales_trend = []
+    for i in range(days):
+        d = trend_start + timedelta(days=i)
+        d_key = d.strftime("%Y-%m-%d")
+        d_usd = round(trend_buckets_usd.get(d_key, 0.0), 2)
+        d_bs = round(trend_buckets_bs.get(d_key, d_usd * exchange_rate), 2)
+        sales_trend.append({
+            "date": d_key,
+            "label": f"{d.day} {month_names_es[d.month - 1]}",
+            "total_usd": d_usd,
+            "total_bs": d_bs,
+            "transactions": trend_buckets_tx.get(d_key, 0)
+        })
+
+    # 7. Construir rendimiento por sucursal
+    branch_performance = []
+    for b in br_rows:
+        if target_branch_id and b.id != target_branch_id:
+            continue
+        b_usd = round(branch_today_usd.get(b.id, 0.0), 2)
+        b_bs = round(branch_today_bs.get(b.id, b_usd * exchange_rate), 2)
+        branch_performance.append({
+            "id": b.id,
+            "name": b.name,
+            "address": b.address or "Sin dirección",
+            "latitude": b.latitude or 10.6417,
+            "longitude": b.longitude or -71.6125,
+            "is_active": bool(b.is_active),
+            "active_cash_registers_count": active_cr_by_branch.get(b.id, 0),
+            "today_sales_usd": b_usd,
+            "today_sales_bs": b_bs,
+            "today_transactions": branch_today_tx.get(b.id, 0),
+            "month_sales_usd": round(branch_month_usd.get(b.id, 0.0), 2),
+            "status": "Operativa" if b.is_active else "Inactiva",
+        })
+
     return {
-        "total_sales": total_sales,
-        "gross_income": total_sales,
-        "avg_margin": 0.0,
-        "transaction_count": 0,
-        "sales_change_pct": 0.0,
-        "transactions_change_pct": 0.0
+        "total_sales": round(today_sales_usd, 2),
+        "total_sales_bs": round(today_sales_bs, 2),
+        "gross_income": round(month_sales_usd, 2),
+        "gross_income_bs": round(month_sales_bs, 2),
+        "month_transaction_count": month_tx_count,
+        "avg_margin": avg_margin,
+        "transaction_count": today_tx_count,
+        "avg_ticket_usd": avg_ticket_usd,
+        "sales_change_pct": sales_change_pct,
+        "transactions_change_pct": tx_change_pct,
+        "exchange_rate": exchange_rate,
+        "branch_performance": branch_performance,
+        "sales_trend": sales_trend,
     }
 
 # 2. Branches & Cash Registers State & Endpoints
