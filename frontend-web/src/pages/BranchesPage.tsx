@@ -27,10 +27,15 @@ import {
   RefreshCw,
   Info,
   ChevronDown,
-  Map as MapIcon
+  Map as MapIcon,
+  Settings,
+  Package,
+  AlertTriangle,
+  Phone,
+  UserCheck
 } from 'lucide-react';
 import { api } from '../services/api';
-import { Branch, CashRegister, User, CashSessionSyncItem, PaymentMethod, CashRegisterPairingRequest } from '../types';
+import { Branch, CashRegister, User, CashSessionSyncItem, PaymentMethod, CashRegisterPairingRequest, ProductInventory } from '../types';
 import { LocationMapPicker, MapMarkerItem } from '../components/LocationMapPicker';
 import { LocationPickerModal } from '../components/LocationPickerModal';
 
@@ -51,6 +56,11 @@ export const BranchesPage: React.FC = () => {
   const [selectedOverviewMarkerId, setSelectedOverviewMarkerId] = useState<string | undefined>();
   const [branchSalesMap, setBranchSalesMap] = useState<Record<string, { usd: number; bs: number }>>({});
   const [exchangeRate, setExchangeRate] = useState<number>(0);
+  const [detailBranchId, setDetailBranchId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<'registers' | 'inventory' | 'staff' | 'config'>('registers');
+  const [inventoryProducts, setInventoryProducts] = useState<ProductInventory[]>([]);
+  const [invSearch, setInvSearch] = useState('');
+  const [invLowStockOnly, setInvLowStockOnly] = useState(false);
 
   // Modals
   const [showBranchModal, setShowBranchModal] = useState(false);
@@ -88,19 +98,21 @@ export const BranchesPage: React.FC = () => {
   }, []);
 
   const loadData = async () => {
-    const [brs, regs, usrs, sess, pms, dashMetrics] = await Promise.all([
+    const [brs, regs, usrs, sess, pms, dashMetrics, inv] = await Promise.all([
       api.getBranches(),
       api.getCashRegisters(),
       api.getUsers(),
       api.getCashSessions(),
       api.getPaymentMethods(),
-      api.getDashboardMetrics('all', 7).catch(() => null)
+      api.getDashboardMetrics('all', 7).catch(() => null),
+      api.getInventory().catch(() => [] as ProductInventory[])
     ]);
     setBranches(brs);
     setCashRegisters(regs);
     setUsers(usrs);
     setCashSessions(sess);
     setAvailablePaymentMethods(pms);
+    setInventoryProducts(inv);
     if (brs.length > 0) {
       setFormRegBranchId(brs[0].id);
       setSelectedBranchId(prev => prev || brs[0].id);
@@ -391,8 +403,598 @@ export const BranchesPage: React.FC = () => {
   const mapCenterLat = activeSelectedBranch?.latitude || branches[0]?.latitude || 10.6417;
   const mapCenterLng = activeSelectedBranch?.longitude || branches[0]?.longitude || -71.6125;
 
+  // Derived state for Branch Detail View
+  const detailBranch = detailBranchId ? branches.find(b => b.id === detailBranchId) || null : null;
+  const detailBranchIdx = detailBranch ? branches.findIndex(b => b.id === detailBranch.id) : -1;
+  const detailRegisters = detailBranch ? cashRegisters.filter(r => r.branch_id === detailBranch.id) : [];
+  const detailActiveRegisters = detailRegisters.filter(r => r.is_active);
+  const detailSales = detailBranch
+    ? (branchSalesMap[detailBranch.id] || {
+        usd: detailRegisters.reduce((s, r) => s + (r.today_sales_total || 0), 0),
+        bs: detailRegisters.reduce((s, r) => s + (r.today_sales_total || 0), 0) * (exchangeRate || 0),
+      })
+    : { usd: 0, bs: 0 };
+
+  const detailInventory = detailBranch
+    ? (() => {
+        const byBranch = inventoryProducts.filter(p => p.branch_id === detailBranch.id);
+        return byBranch.length > 0 ? byBranch : inventoryProducts;
+      })()
+    : [];
+  const detailLowStockCount = detailInventory.filter(
+    p => (p.current_stock ?? 0) <= (p.min_stock_alert ?? 5)
+  ).length;
+
+  const detailUsers = detailBranch
+    ? (() => {
+        const regUserIds = new Set(detailRegisters.flatMap(r => r.allowed_user_ids || []));
+        const assigned = users.filter(
+          u =>
+            u.branch_id === detailBranch.id ||
+            u.id === detailBranch.manager_user_id ||
+            regUserIds.has(u.id)
+        );
+        return assigned.length > 0 ? assigned : users;
+      })()
+    : [];
+  const detailManagersCount = detailUsers.filter(u =>
+    ['OWNER', 'ADMIN', 'BRANCH_MANAGER', 'SUPERVISOR'].includes(u.role)
+  ).length;
+  const detailCashiersCount = detailUsers.filter(u => u.role === 'CASHIER').length;
+
+  const formatPaymentLabels = (codes: string[] = []): string[] => {
+    const raw = codes.length > 0 ? codes : ['CASH_USD', 'CASH_BS', 'PAGO_MOVIL', 'DEBIT_CARD'];
+    const labels: string[] = [];
+    const hasCashUsd = raw.some(c => c.toUpperCase() === 'CASH_USD' || c.toLowerCase() === 'efectivo_usd');
+    const hasCashBs = raw.some(c => c.toUpperCase() === 'CASH_BS' || c.toLowerCase() === 'efectivo_bs' || c.toUpperCase() === 'CASH_VES');
+    if (hasCashUsd && hasCashBs) {
+      labels.push('Efectivo USD/Bs');
+    } else if (hasCashUsd) {
+      labels.push('Efectivo USD');
+    } else if (hasCashBs) {
+      labels.push('Efectivo Bs');
+    }
+    const fallbackMap: Record<string, string> = {
+      PAGO_MOVIL: 'Pago Móvil',
+      ZELLE: 'Zelle',
+      DEBIT_CARD: 'Punto',
+      CREDIT_CARD: 'Crédito',
+      TRANSFER_BS: 'Transferencia',
+      BIOPAGO: 'Biopago',
+      BINANCE: 'Binance',
+    };
+    for (const code of raw) {
+      const upper = code.toUpperCase();
+      if (upper === 'CASH_USD' || upper === 'CASH_BS' || upper === 'CASH_VES' || upper === 'EFECTIVO_USD' || upper === 'EFECTIVO_BS') {
+        continue;
+      }
+      const pm = availablePaymentMethods.find(p => p.code.toUpperCase() === upper);
+      const label = pm ? pm.name : (fallbackMap[upper] || code);
+      if (!labels.includes(label)) labels.push(label);
+    }
+    return labels;
+  };
+
+  const formatShiftTime = (iso?: string) => {
+    if (!iso) return null;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit', hour12: true }).toUpperCase();
+  };
+
+  const filteredDetailInventory = detailInventory.filter(p => {
+    const q = invSearch.trim().toLowerCase();
+    const matchesQ =
+      !q ||
+      p.name.toLowerCase().includes(q) ||
+      (p.sku || '').toLowerCase().includes(q) ||
+      (p.barcode || '').toLowerCase().includes(q);
+    const matchesLow = !invLowStockOnly || (p.current_stock ?? 0) <= (p.min_stock_alert ?? 5);
+    return matchesQ && matchesLow;
+  });
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
+      {detailBranch ? (
+        /* ========================================================
+           VISTA DETALLE DE SUCURSAL SELECCIONADA
+        ======================================================== */
+        <div className="space-y-5">
+          {/* Breadcrumb */}
+          <div className="flex items-center gap-2 text-xs text-slate-400">
+            <button
+              type="button"
+              onClick={() => setDetailBranchId(null)}
+              className="hover:text-cyan-400 transition-colors font-medium"
+            >
+              Sucursales y Cajas
+            </button>
+            <span className="text-slate-600">/</span>
+            <span className="text-slate-200 font-medium truncate">{detailBranch.name}</span>
+          </div>
+
+          {/* Branch Header */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h2 className="text-xl sm:text-2xl font-bold text-slate-100 tracking-tight truncate">
+                  {detailBranch.name}
+                </h2>
+                <span className="px-2.5 py-0.5 rounded-md bg-slate-800/90 border border-slate-700/70 text-[11px] font-medium text-slate-300">
+                  {detailBranchIdx === 0 ? 'Sede Principal' : 'Sucursal'}
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
+                    detailBranch.is_active
+                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                      : 'bg-slate-800 text-slate-400 border-slate-700'
+                  }`}
+                >
+                  <span className={`w-1.5 h-1.5 rounded-full ${detailBranch.is_active ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                  {detailBranch.is_active ? 'Operativa' : 'Inactiva'}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 mt-1 truncate">
+                {detailBranch.address || 'Sin dirección registrada'} · {formatRelativeSync(detailRegisters)}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={() => handleOpenBranchModal(detailBranch)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors"
+              >
+                <Edit className="w-3.5 h-3.5 text-slate-400" />
+                <span>Editar Sede</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenRegisterModal(undefined, detailBranch.id)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+                <span>Nueva Caja</span>
+              </button>
+            </div>
+          </div>
+
+          {/* 4 Minimalist KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-slate-900 border border-slate-800/80 rounded-xl p-4 sm:p-5 space-y-1.5">
+              <div className="text-xs text-slate-400">Ventas de hoy</div>
+              <div className="text-2xl font-bold font-mono text-slate-100 tracking-tight">
+                ${detailSales.usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </div>
+              <div className="text-xs font-mono text-slate-500">
+                ≈ {detailSales.bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs
+              </div>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800/80 rounded-xl p-4 sm:p-5 space-y-1.5">
+              <div className="text-xs text-slate-400">Cajas activas</div>
+              <div className="text-2xl font-bold font-mono text-slate-100 tracking-tight">
+                {detailActiveRegisters.length} / {detailRegisters.length}
+              </div>
+              <div className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                <span className={`w-1.5 h-1.5 rounded-full ${detailActiveRegisters.length > 0 ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                <span>{detailActiveRegisters.length > 0 ? 'En línea' : 'Sin cajas activas'}</span>
+              </div>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800/80 rounded-xl p-4 sm:p-5 space-y-1.5">
+              <div className="text-xs text-slate-400">Inventario asignado</div>
+              <div className="text-2xl font-bold font-mono text-slate-100 tracking-tight">
+                {detailInventory.length.toLocaleString('es-VE')} ítems
+              </div>
+              <div className={`text-xs ${detailLowStockCount > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
+                {detailLowStockCount > 0 ? `${detailLowStockCount} stock bajo` : 'Stock óptimo'}
+              </div>
+            </div>
+
+            <div className="bg-slate-900 border border-slate-800/80 rounded-xl p-4 sm:p-5 space-y-1.5">
+              <div className="text-xs text-slate-400">Personal asignado</div>
+              <div className="text-2xl font-bold font-mono text-slate-100 tracking-tight">
+                {detailUsers.length} {detailUsers.length === 1 ? 'usuario' : 'usuarios'}
+              </div>
+              <div className="text-xs text-slate-500">
+                {detailManagersCount} {detailManagersCount === 1 ? 'gerente' : 'gerentes'} · {detailCashiersCount} {detailCashiersCount === 1 ? 'cajero' : 'cajeros'}
+              </div>
+            </div>
+          </div>
+
+          {/* 4 Underline Tabs */}
+          <div className="border-b border-slate-800 flex items-center gap-6 overflow-x-auto">
+            {[
+              { id: 'registers' as const, label: `Cajas (${detailRegisters.length})` },
+              { id: 'inventory' as const, label: 'Inventario' },
+              { id: 'staff' as const, label: 'Personal y Accesos' },
+              { id: 'config' as const, label: 'Configuración' },
+            ].map(tab => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setDetailTab(tab.id)}
+                className={`pb-2.5 text-xs sm:text-sm whitespace-nowrap transition-colors border-b-2 -mb-px ${
+                  detailTab === tab.id
+                    ? 'font-semibold text-cyan-400 border-cyan-400'
+                    : 'font-medium text-slate-400 hover:text-slate-200 border-transparent'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          {/* TAB 1: CAJAS */}
+          {detailTab === 'registers' && (
+            detailRegisters.length === 0 ? (
+              <div className="bg-slate-900 border border-slate-800/80 rounded-xl p-12 text-center space-y-3">
+                <Monitor className="w-10 h-10 text-slate-700 mx-auto" />
+                <p className="text-xs text-slate-400">
+                  Esta sede aún no tiene cajas registradoras configuradas.
+                </p>
+                <div className="flex items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenRegisterModal(undefined, detailBranch.id)}
+                    className="px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition-colors"
+                  >
+                    + Nueva Caja
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPairingBranchId(detailBranch.id);
+                      setPairingCodeInput('');
+                      setPairingTerminalName('');
+                      setShowPairingModal(true);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-medium transition-colors"
+                  >
+                    Vincular POS (6 dígitos)
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {detailRegisters.map((reg, idx) => {
+                  const latestSession = cashSessions.find(
+                    s => s.cash_register_name === reg.name && (s.status === 'OPEN' || !s.closed_at)
+                  ) || cashSessions.find(s => s.cash_register_name === reg.name);
+
+                  const cashUsd = reg.today_sales_total ?? latestSession?.calculated_cash ?? latestSession?.initial_cash ?? 0;
+                  const cashBs = cashUsd * (exchangeRate || 0);
+                  const operatorName = reg.current_operator || latestSession?.opened_by || 'Sin asignar';
+                  const shiftStart = formatShiftTime(latestSession?.opened_at);
+                  const titlePrefix = reg.name.toUpperCase().startsWith('POS-')
+                    ? reg.name
+                    : `POS-0${idx + 1} · ${reg.name}`;
+                  const methodLabels = formatPaymentLabels(reg.payment_methods);
+
+                  return (
+                    <div
+                      key={reg.id}
+                      className="bg-slate-900 border border-slate-800/80 hover:border-slate-700/80 rounded-xl overflow-hidden flex flex-col justify-between transition-colors"
+                    >
+                      <div className="p-5 space-y-4">
+                        {/* Card Top Row */}
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <h3 className="text-sm font-semibold text-slate-100 truncate">
+                              {titlePrefix}
+                            </h3>
+                            <p className="text-xs text-slate-500 mt-0.5 truncate">
+                              Cajero: {operatorName} · {reg.status === 'OPEN' ? (shiftStart ? `Turno iniciado ${shiftStart}` : 'Turno activo') : 'Sin turno activo'}
+                            </p>
+                          </div>
+
+                          <span
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border shrink-0 ${
+                              reg.status === 'OPEN'
+                                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                : 'bg-slate-800 text-slate-400 border-slate-700'
+                            }`}
+                          >
+                            <span className={`w-1.5 h-1.5 rounded-full ${reg.status === 'OPEN' ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                            {reg.status === 'OPEN' ? 'Turno abierto' : 'Cerrada'}
+                          </span>
+                        </div>
+
+                        {/* Cash in Register */}
+                        <div className="pt-1">
+                          <div className="text-xs text-slate-400">Efectivo en caja</div>
+                          <div className="text-2xl font-bold font-mono text-slate-100 mt-1 tracking-tight">
+                            ${cashUsd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
+                          </div>
+                          <div className="text-xs font-mono text-slate-500 mt-0.5">
+                            ≈ {cashBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs
+                          </div>
+                        </div>
+
+                        {/* Payment Method Pills */}
+                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                          {methodLabels.map(label => (
+                            <span
+                              key={label}
+                              className="px-2.5 py-1 rounded-md bg-slate-950/70 border border-slate-800 text-[11px] text-slate-300 font-medium"
+                            >
+                              {label}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Card Footer Actions */}
+                      <div className="px-5 py-3 border-t border-slate-800/80 bg-slate-950/30 flex items-center justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setAuditModalRegister(reg)}
+                          className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors"
+                        >
+                          Ver arqueo
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenRegisterModal(reg)}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors"
+                        >
+                          <Settings className="w-3.5 h-3.5 text-slate-400" />
+                          <span>Configurar</span>
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )
+          )}
+
+          {/* TAB 2: INVENTARIO */}
+          {detailTab === 'inventory' && (
+            <div className="bg-slate-900 border border-slate-800/80 rounded-xl overflow-hidden">
+              <div className="p-4 border-b border-slate-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div className="relative flex-1 max-w-md bg-slate-950 border border-slate-800 rounded-xl flex items-center px-3 py-1.5">
+                  <Search className="w-3.5 h-3.5 text-slate-500 mr-2 shrink-0" />
+                  <input
+                    type="text"
+                    placeholder="Buscar producto, SKU o código de barras..."
+                    value={invSearch}
+                    onChange={e => setInvSearch(e.target.value)}
+                    className="w-full bg-transparent text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInvLowStockOnly(!invLowStockOnly)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors ${
+                    invLowStockOnly
+                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>Solo stock bajo ({detailLowStockCount})</span>
+                </button>
+              </div>
+
+              {filteredDetailInventory.length === 0 ? (
+                <div className="p-10 text-center text-xs text-slate-500">
+                  No se encontraron productos para esta sede.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800/70 text-[10px] uppercase tracking-wider text-slate-500">
+                        <th className="py-2.5 px-4 font-medium">Producto</th>
+                        <th className="py-2.5 px-4 font-medium">SKU</th>
+                        <th className="py-2.5 px-4 font-medium text-right">Costo</th>
+                        <th className="py-2.5 px-4 font-medium text-right">Precio</th>
+                        <th className="py-2.5 px-4 font-medium text-right">Existencia</th>
+                        <th className="py-2.5 px-4 font-medium text-right">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60 text-xs">
+                      {filteredDetailInventory.slice(0, 50).map(item => {
+                        const isLow = (item.current_stock ?? 0) <= (item.min_stock_alert ?? 5);
+                        return (
+                          <tr key={item.id} className="hover:bg-slate-800/30 transition-colors">
+                            <td className="py-3 px-4 font-medium text-slate-100">{item.name}</td>
+                            <td className="py-3 px-4 font-mono text-slate-400">{item.sku || '—'}</td>
+                            <td className="py-3 px-4 font-mono text-slate-400 text-right">
+                              ${(item.cost_price || 0).toFixed(2)}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-slate-100 text-right">
+                              ${(item.sale_price || 0).toFixed(2)}
+                            </td>
+                            <td className="py-3 px-4 font-mono text-right font-semibold text-slate-100">
+                              {item.current_stock ?? 0} {item.unit_measure || 'UND'}
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                                  isLow
+                                    ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+                                    : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                }`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${isLow ? 'bg-amber-400' : 'bg-emerald-400'}`} />
+                                {isLow ? 'Stock bajo' : 'Óptimo'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 3: PERSONAL Y ACCESOS */}
+          {detailTab === 'staff' && (
+            <div className="bg-slate-900 border border-slate-800/80 rounded-xl overflow-hidden">
+              {detailUsers.length === 0 ? (
+                <div className="p-10 text-center text-xs text-slate-500">
+                  No hay usuarios asignados a esta sede.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="border-b border-slate-800/70 text-[10px] uppercase tracking-wider text-slate-500">
+                        <th className="py-2.5 px-4 font-medium">Usuario</th>
+                        <th className="py-2.5 px-4 font-medium">Rol</th>
+                        <th className="py-2.5 px-4 font-medium">Cajas Autorizadas</th>
+                        <th className="py-2.5 px-4 font-medium text-right">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-800/60 text-xs">
+                      {detailUsers.map(u => {
+                        const userRegs = detailRegisters.filter(r => (r.allowed_user_ids || []).includes(u.id));
+                        return (
+                          <tr key={u.id} className="hover:bg-slate-800/30 transition-colors">
+                            <td className="py-3 px-4">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 font-bold text-[11px] flex items-center justify-center shrink-0">
+                                  {getInitials(u.full_name)}
+                                </div>
+                                <div>
+                                  <div className="font-medium text-slate-100">{u.full_name}</div>
+                                  <div className="text-[11px] text-slate-500">{u.email}</div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4">
+                              <span className="px-2 py-0.5 rounded-md bg-slate-800 border border-slate-700 text-[11px] text-slate-300 font-medium">
+                                {u.role}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-slate-400">
+                              {userRegs.length > 0 ? userRegs.map(r => r.name).join(', ') : 'Acceso general'}
+                            </td>
+                            <td className="py-3 px-4 text-right">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                                  u.is_active
+                                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                                    : 'bg-slate-800 text-slate-400 border-slate-700'
+                                }`}
+                              >
+                                <span className={`w-1.5 h-1.5 rounded-full ${u.is_active ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                                {u.is_active ? 'Activo' : 'Inactivo'}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* TAB 4: CONFIGURACIÓN */}
+          {detailTab === 'config' && (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <div className="lg:col-span-5 bg-slate-900 border border-slate-800/80 rounded-xl p-5 space-y-4">
+                <h3 className="text-sm font-semibold text-slate-100">Información de la Sede</h3>
+                <div className="space-y-3 text-xs">
+                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-800/70">
+                    <span className="text-slate-500">Nombre</span>
+                    <span className="text-slate-100 font-medium text-right">{detailBranch.name}</span>
+                  </div>
+                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-800/70">
+                    <span className="text-slate-500">Dirección</span>
+                    <span className="text-slate-200 text-right max-w-[240px]">{detailBranch.address || 'Sin registrar'}</span>
+                  </div>
+                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-800/70">
+                    <span className="text-slate-500">Teléfono</span>
+                    <span className="text-slate-200 font-mono">{detailBranch.phone || '—'}</span>
+                  </div>
+                  <div className="flex items-start justify-between gap-2 pb-2.5 border-b border-slate-800/70">
+                    <span className="text-slate-500">Gerente / Encargado</span>
+                    <span className="text-slate-200">{detailBranch.manager_name || 'Sin asignar'}</span>
+                  </div>
+                  <div className="flex items-start justify-between gap-2">
+                    <span className="text-slate-500">Coordenadas GPS</span>
+                    <span className="text-slate-400 font-mono">
+                      {(detailBranch.latitude || 0).toFixed(4)}, {(detailBranch.longitude || 0).toFixed(4)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="pt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handleOpenBranchModal(detailBranch)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold transition-colors"
+                  >
+                    <Edit className="w-3.5 h-3.5" />
+                    <span>Editar Datos</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPairingBranchId(detailBranch.id);
+                      setPairingCodeInput('');
+                      setPairingTerminalName('');
+                      setShowPairingModal(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 border border-slate-800 text-cyan-400 text-xs font-medium transition-colors"
+                  >
+                    <Tv className="w-3.5 h-3.5" />
+                    <span>Vincular Caja POS</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handleDeleteBranch(detailBranch.id);
+                      setDetailBranchId(null);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-400 text-xs font-medium transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Eliminar Sede</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="lg:col-span-7 bg-slate-900 border border-slate-800/80 rounded-xl overflow-hidden">
+                <div className="px-4 py-3 border-b border-slate-800/70 flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-200">Ubicación Geográfica</span>
+                  <span className="text-[11px] text-slate-500 font-mono">{detailBranch.name}</span>
+                </div>
+                <div className="p-2">
+                  <LocationMapPicker
+                    latitude={detailBranch.latitude || 10.6417}
+                    longitude={detailBranch.longitude || -71.6125}
+                    height="320px"
+                    readOnly={true}
+                    markers={[{
+                      id: detailBranch.id,
+                      name: detailBranch.name,
+                      lat: detailBranch.latitude || 10.6417,
+                      lng: detailBranch.longitude || -71.6125,
+                      type: 'branch',
+                      subtitle: detailBranch.address,
+                      status: detailBranch.is_active ? 'Operativa' : 'Inactiva'
+                    }]}
+                    selectedMarkerId={detailBranch.id}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        /* ========================================================
+           VISTA GENERAL SPLIT-VIEW (TODAS LAS SUCURSALES)
+        ======================================================== */
+        <div className="space-y-4">
       {/* Subtítulo compacto operativo */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
         <span>
@@ -497,6 +1099,10 @@ export const BranchesPage: React.FC = () => {
                     setSelectedBranchId(branch.id);
                     setSelectedOverviewMarkerId(branch.id);
                   }}
+                  onDoubleClick={() => {
+                    setDetailBranchId(branch.id);
+                    setDetailTab('registers');
+                  }}
                   className={`rounded-xl p-4 border transition-all cursor-pointer space-y-3.5 ${
                     isSelected
                       ? 'bg-[#0F1724] border-cyan-500/50 ring-1 ring-cyan-500/15'
@@ -569,7 +1175,8 @@ export const BranchesPage: React.FC = () => {
                         onClick={(e) => {
                           e.stopPropagation();
                           setSelectedBranchId(branch.id);
-                          setRightPanelView('list');
+                          setDetailBranchId(branch.id);
+                          setDetailTab('registers');
                         }}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors"
                       >
@@ -582,7 +1189,9 @@ export const BranchesPage: React.FC = () => {
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            handleOpenBranchModal(branch);
+                            setSelectedBranchId(branch.id);
+                            setDetailBranchId(branch.id);
+                            setDetailTab('config');
                           }}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors"
                         >
@@ -778,6 +1387,8 @@ export const BranchesPage: React.FC = () => {
           )}
         </div>
       </div>
+        </div>
+      )}
 
       {/* ========================================================
           MODAL 1: NUEVA / EDITAR SUCURSAL
@@ -1156,33 +1767,70 @@ export const BranchesPage: React.FC = () => {
             <div className="space-y-2">
               <div className="text-xs font-bold text-slate-200">Historial de Turnos y Arqueos Sincronizados:</div>
               <div className="max-h-60 overflow-y-auto space-y-2 text-xs">
-                {cashSessions.map(s => (
-                  <div key={s.id} className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between">
-                    <div>
-                      <div className="font-bold text-slate-200 flex items-center gap-1.5">
-                        <span>{s.cash_register_name}</span>
-                        <span className="text-[10px] text-slate-400 font-normal">por {s.opened_by}</span>
+                {(() => {
+                  const regSessions = cashSessions.filter(
+                    s => s.cash_register_name === auditModalRegister.name
+                  );
+                  if (regSessions.length === 0) {
+                    return (
+                      <div className="p-6 text-center rounded-xl bg-slate-900/60 border border-slate-800 text-slate-500">
+                        Aún no hay turnos ni arqueos sincronizados para esta caja.
                       </div>
-                      <div className="text-[10px] text-slate-400 mt-0.5">
-                        Apertura: {s.opened_at} {s.closed_at ? `• Cierre: ${s.closed_at}` : '• Turno en curso'}
+                    );
+                  }
+                  return regSessions.map(s => (
+                    <div key={s.id} className="p-3 rounded-xl bg-slate-900/80 border border-slate-800 flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="font-bold text-slate-200 flex items-center gap-1.5">
+                          <span className="truncate">{s.cash_register_name}</span>
+                          <span className="text-[10px] text-slate-400 font-normal">por {s.opened_by}</span>
+                        </div>
+                        <div className="text-[10px] text-slate-400 mt-0.5">
+                          Apertura: {s.opened_at} {s.closed_at ? `• Cierre: ${s.closed_at}` : '• Turno en curso'}
+                        </div>
                       </div>
-                    </div>
 
-                    <div className="text-right font-mono">
-                      <div className="font-bold text-slate-100">${s.declared_cash?.toFixed(2) || s.initial_cash.toFixed(2)}</div>
-                      <div className={`text-[10px] font-bold ${s.difference === 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                        {s.difference === 0 ? '✓ Sin descuadre' : `Dif: $${s.difference?.toFixed(2)}`}
+                      <div className="text-right font-mono shrink-0">
+                        <div className="font-bold text-slate-100">${(s.declared_cash ?? s.calculated_cash ?? s.initial_cash ?? 0).toFixed(2)}</div>
+                        <div className={`text-[10px] font-bold ${(s.difference ?? 0) === 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {(s.difference ?? 0) === 0 ? '✓ Sin descuadre' : `Dif: $${(s.difference ?? 0).toFixed(2)}`}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  ));
+                })()}
               </div>
             </div>
 
-            <div className="pt-3 border-t border-slate-800 flex justify-end">
+            <div className="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await handleToggleRegisterStatus(auditModalRegister.id);
+                    setAuditModalRegister(prev => prev ? { ...prev, status: prev.status === 'OPEN' ? 'CLOSED' : 'OPEN' } : null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors"
+                >
+                  {auditModalRegister.status === 'OPEN' ? 'Cerrar Turno' : 'Abrir Turno'}
+                </button>
+                {auditModalRegister.hardware_uuid && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await handleRevokeDevice(auditModalRegister);
+                      setAuditModalRegister(null);
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-400 text-xs font-medium transition-colors"
+                  >
+                    Revocar Dispositivo
+                  </button>
+                )}
+              </div>
               <button
+                type="button"
                 onClick={() => setAuditModalRegister(null)}
-                className="px-4 py-2 rounded-xl bg-slate-900 text-slate-300 font-semibold text-xs hover:bg-slate-800"
+                className="px-4 py-2 rounded-xl bg-slate-900 text-slate-300 font-semibold text-xs hover:bg-slate-800 border border-slate-800"
               >
                 Cerrar Bitácora
               </button>
