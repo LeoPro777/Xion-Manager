@@ -23,7 +23,11 @@ import {
   DollarSign,
   Tv,
   ShieldAlert,
-  KeyRound
+  KeyRound,
+  RefreshCw,
+  Info,
+  ChevronDown,
+  Map as MapIcon
 } from 'lucide-react';
 import { api } from '../services/api';
 import { Branch, CashRegister, User, CashSessionSyncItem, PaymentMethod, CashRegisterPairingRequest } from '../types';
@@ -39,11 +43,14 @@ export const BranchesPage: React.FC = () => {
   const [cashSessions, setCashSessions] = useState<CashSessionSyncItem[]>([]);
   
   // Navigation and Filter States
-  const [activeTab, setActiveTab] = useState<'branches' | 'registers' | 'map'>('branches');
-  const [viewMode, setViewMode] = useState<'card' | 'list'>('card');
+  const [rightPanelView, setRightPanelView] = useState<'map' | 'list'>('map');
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [branchFilter, setBranchFilter] = useState('all');
+  const [selectedBranchId, setSelectedBranchId] = useState<string>('');
   const [selectedOverviewMarkerId, setSelectedOverviewMarkerId] = useState<string | undefined>();
+  const [branchSalesMap, setBranchSalesMap] = useState<Record<string, { usd: number; bs: number }>>({});
+  const [exchangeRate, setExchangeRate] = useState<number>(0);
 
   // Modals
   const [showBranchModal, setShowBranchModal] = useState(false);
@@ -81,19 +88,31 @@ export const BranchesPage: React.FC = () => {
   }, []);
 
   const loadData = async () => {
-    const [brs, regs, usrs, sess, pms] = await Promise.all([
+    const [brs, regs, usrs, sess, pms, dashMetrics] = await Promise.all([
       api.getBranches(),
       api.getCashRegisters(),
       api.getUsers(),
       api.getCashSessions(),
-      api.getPaymentMethods()
+      api.getPaymentMethods(),
+      api.getDashboardMetrics('all', 7).catch(() => null)
     ]);
     setBranches(brs);
     setCashRegisters(regs);
     setUsers(usrs);
     setCashSessions(sess);
     setAvailablePaymentMethods(pms);
-    if (brs.length > 0) setFormRegBranchId(brs[0].id);
+    if (brs.length > 0) {
+      setFormRegBranchId(brs[0].id);
+      setSelectedBranchId(prev => prev || brs[0].id);
+    }
+    if (dashMetrics) {
+      if (dashMetrics.exchange_rate) setExchangeRate(dashMetrics.exchange_rate);
+      const map: Record<string, { usd: number; bs: number }> = {};
+      for (const bp of dashMetrics.branch_performance || []) {
+        map[bp.id] = { usd: bp.today_sales_usd || 0, bs: bp.today_sales_bs || 0 };
+      }
+      setBranchSalesMap(map);
+    }
   };
 
 
@@ -334,561 +353,431 @@ export const BranchesPage: React.FC = () => {
     })
   ];
 
-  // Filters
-  const filteredBranches = branches.filter(b => 
-    b.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    b.address.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const getInitials = (name: string) => {
+    const words = (name || 'SU').replace(/[^a-zA-Z0-9\s]/g, '').trim().split(/\s+/);
+    if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+    return (words[0] || 'SU').slice(0, 2).toUpperCase();
+  };
 
-  const filteredRegisters = cashRegisters.filter(r => {
-    const matchesSearch = r.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (r.branch_name || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (r.hardware_uuid || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (r.location_name || '').toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesBranch = branchFilter === 'all' || r.branch_id === branchFilter;
-    return matchesSearch && matchesBranch;
+  const formatRelativeSync = (regs: CashRegister[]) => {
+    const timestamps = regs
+      .map(r => r.last_seen_at ? new Date(r.last_seen_at).getTime() : 0)
+      .filter(t => t > 0 && !Number.isNaN(t));
+    if (timestamps.length === 0) return 'Sin sincronizar';
+    const diffMin = Math.max(0, Math.floor((Date.now() - Math.max(...timestamps)) / 60000));
+    if (diffMin < 1) return 'Sincronizado ahora';
+    if (diffMin < 60) return `Sincronizado hace ${diffMin} min`;
+    const diffHrs = Math.floor(diffMin / 60);
+    return `Sincronizado hace ${diffHrs} h`;
+  };
+
+  // Filters
+  const filteredBranches = branches.filter(b => {
+    const q = searchQuery.toLowerCase();
+    const matchesSearch = !q || b.name.toLowerCase().includes(q) || (b.address || '').toLowerCase().includes(q);
+    const matchesStatus =
+      statusFilter === 'all' ? true : statusFilter === 'active' ? b.is_active : !b.is_active;
+    const matchesBranch = branchFilter === 'all' || b.id === branchFilter;
+    return matchesSearch && matchesStatus && matchesBranch;
   });
 
+  const activeSelectedBranch =
+    filteredBranches.find(b => b.id === selectedBranchId) || filteredBranches[0] || null;
+
+  const selectedBranchRegisters = activeSelectedBranch
+    ? cashRegisters.filter(r => r.branch_id === activeSelectedBranch.id)
+    : cashRegisters;
+
+  const mapCenterLat = activeSelectedBranch?.latitude || branches[0]?.latitude || 10.6417;
+  const mapCenterLng = activeSelectedBranch?.longitude || branches[0]?.longitude || -71.6125;
+
   return (
-    <div className="space-y-4 sm:space-y-6">
-      {/* Top Module Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 glass-panel p-3.5 sm:p-4 rounded-xl sm:rounded-2xl">
-        <div>
-          <h3 className="text-sm sm:text-base font-bold text-slate-100 flex items-center gap-2">
-            <Store className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-400 shrink-0" />
-            <span>Control de Sedes y Cajas POS</span>
-          </h3>
-          <p className="text-[11px] sm:text-xs text-slate-400 hidden xs:block">
-            Administra tus sucursales físicas, georreferenciación GPS y límites de terminales
-          </p>
-        </div>
-
-        {/* View Switcher & Action Buttons */}
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <div className="flex items-center bg-slate-900 rounded-lg sm:rounded-xl p-1 border border-slate-800 text-xs overflow-x-auto">
-            <button
-              onClick={() => setActiveTab('branches')}
-              className={`flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg font-semibold transition-all whitespace-nowrap text-xs ${activeTab === 'branches' ? 'bg-cyan-500/20 text-cyan-400 font-bold' : 'text-slate-400 hover:text-slate-200'}`}
-            >
-              <Store className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-              <span>Sedes ({branches.length})</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('registers')}
-              className={`flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg font-semibold transition-all whitespace-nowrap text-xs ${activeTab === 'registers' ? 'bg-cyan-500/20 text-cyan-400 font-bold' : 'text-slate-400 hover:text-slate-200'}`}
-            >
-              <Monitor className="w-3 h-3 sm:w-3.5 sm:h-3.5" />
-              <span>Cajas ({cashRegisters.length})</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('map')}
-              className={`flex items-center gap-1 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-md sm:rounded-lg font-semibold transition-all whitespace-nowrap text-xs ${activeTab === 'map' ? 'bg-cyan-500/20 text-cyan-400 font-bold' : 'text-slate-400 hover:text-slate-200'}`}
-            >
-              <MapPin className="w-3 h-3 sm:w-3.5 sm:h-3.5 text-rose-500" />
-              <span>Mapa</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1.5 flex-wrap sm:flex-nowrap">
-            <button
-              onClick={handleOpenPairingModal}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-lg sm:rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white font-bold text-xs shadow-md shadow-emerald-500/20 transition-all"
-            >
-              <Tv className="w-3.5 h-3.5" />
-              <span className="hidden xs:inline">Vincular</span>
-              <span>Caja POS (6 Dígitos)</span>
-            </button>
-
-            <button
-              onClick={() => handleOpenRegisterModal()}
-              className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg sm:rounded-xl bg-slate-900 border border-slate-700/60 hover:bg-slate-800 text-cyan-400 font-semibold text-xs transition-all"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Caja</span>
-            </button>
-
-            <button
-              onClick={() => handleOpenBranchModal()}
-              className="flex items-center gap-1 px-3 py-1.5 sm:px-4 sm:py-2 rounded-lg sm:rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-semibold text-xs shadow-md shadow-cyan-500/20 transition-all"
-            >
-              <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              <span>Sucursal</span>
-            </button>
-          </div>
-        </div>
+    <div className="space-y-4">
+      {/* Subtítulo compacto operativo */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+        <span>
+          Gestión de sedes · <strong className="text-slate-300 font-medium">{branches.length} {branches.length === 1 ? 'sucursal registrada' : 'sucursales registradas'}</strong> · <strong className="text-slate-300 font-medium">{totalActiveRegisters} {totalActiveRegisters === 1 ? 'caja operativa' : 'cajas operativas'}</strong>
+        </span>
+        <button
+          type="button"
+          onClick={handleOpenPairingModal}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-cyan-400 text-xs font-medium transition-colors"
+        >
+          <Tv className="w-3.5 h-3.5" />
+          <span>Vincular Caja POS (6 dígitos)</span>
+        </button>
       </div>
 
-      {/* KPI Cards Row - Compact 2x2 Grid on Mobile */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 sm:gap-4">
-        <div className="glass-panel p-3 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-800 flex items-center gap-2.5 sm:gap-3">
-          <div className="p-2 sm:p-2.5 rounded-lg sm:rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20 shrink-0">
-            <Store className="w-4 h-4 sm:w-5 sm:h-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-[10px] sm:text-[11px] text-slate-400 font-medium truncate">Sucursales Activas</div>
-            <div className="text-base sm:text-xl font-bold text-slate-100 truncate">{totalActiveBranches} Sedes</div>
-          </div>
+      {/* Top Search, Filters & Primary Action Row */}
+      <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
+        <div className="relative flex-1 bg-slate-900 border border-slate-800/90 rounded-xl flex items-center px-3.5 py-2 focus-within:border-cyan-500/50 transition-colors">
+          <Search className="w-4 h-4 text-slate-500 mr-2.5 shrink-0" />
+          <input
+            type="text"
+            placeholder="Buscar sucursal..."
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            className="w-full bg-transparent text-xs sm:text-sm text-slate-100 placeholder-slate-500 focus:outline-none"
+          />
+          {searchQuery && (
+            <button type="button" onClick={() => setSearchQuery('')} className="text-slate-500 hover:text-slate-300">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
 
-        <div className="glass-panel p-3 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-800 flex items-center gap-2.5 sm:gap-3">
-          <div className="p-2 sm:p-2.5 rounded-lg sm:rounded-xl bg-blue-500/10 text-blue-400 border border-blue-500/20 shrink-0">
-            <Monitor className="w-4 h-4 sm:w-5 sm:h-5" />
+        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
+          <div className="relative bg-slate-900 border border-slate-800/90 rounded-xl px-3 py-2 text-xs text-slate-300 flex items-center">
+            <span className="text-slate-500 mr-1">Estado:</span>
+            <select
+              value={statusFilter}
+              onChange={e => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
+              className="bg-transparent pr-5 text-slate-100 font-medium focus:outline-none appearance-none cursor-pointer"
+            >
+              <option value="all" className="bg-slate-900">Todos</option>
+              <option value="active" className="bg-slate-900">Operativas</option>
+              <option value="inactive" className="bg-slate-900">Inactivas</option>
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 pointer-events-none" />
           </div>
-          <div className="min-w-0">
-            <div className="text-[10px] sm:text-[11px] text-slate-400 font-medium truncate">Cajas en Plan</div>
-            <div className="text-base sm:text-xl font-bold text-blue-400 truncate">{totalActiveRegisters} / 6</div>
-          </div>
-        </div>
 
-        <div className="glass-panel p-3 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-800 flex items-center gap-2.5 sm:gap-3">
-          <div className="p-2 sm:p-2.5 rounded-lg sm:rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 shrink-0">
-            <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5" />
+          <div className="relative bg-slate-900 border border-slate-800/90 rounded-xl px-3 py-2 text-xs text-slate-300 flex items-center">
+            <span className="text-slate-500 mr-1">Sede:</span>
+            <select
+              value={branchFilter}
+              onChange={e => {
+                setBranchFilter(e.target.value);
+                if (e.target.value !== 'all') setSelectedBranchId(e.target.value);
+              }}
+              className="bg-transparent pr-5 text-slate-100 font-medium focus:outline-none appearance-none cursor-pointer max-w-[140px] truncate"
+            >
+              <option value="all" className="bg-slate-900">Todas</option>
+              {branches.map(b => (
+                <option key={b.id} value={b.id} className="bg-slate-900">{b.name}</option>
+              ))}
+            </select>
+            <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 pointer-events-none" />
           </div>
-          <div className="min-w-0">
-            <div className="text-[10px] sm:text-[11px] text-slate-400 font-medium truncate">Turno Abierto</div>
-            <div className="text-base sm:text-xl font-bold text-emerald-400 truncate">{openRegistersCount} Operando</div>
-          </div>
-        </div>
 
-        <div className="glass-panel p-3 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-800 flex items-center gap-2.5 sm:gap-3">
-          <div className="p-2 sm:p-2.5 rounded-lg sm:rounded-xl bg-purple-500/10 text-purple-400 border border-purple-500/20 shrink-0">
-            <DollarSign className="w-4 h-4 sm:w-5 sm:h-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-[10px] sm:text-[11px] text-slate-400 font-medium truncate">Ventas Hoy</div>
-            <div className="text-base sm:text-xl font-bold text-purple-400 truncate">${todaySalesTotal.toFixed(2)}</div>
-          </div>
-        </div>
-      </div>
-
-      {/* Cash Register Capacity Guard Banner */}
-      <div className="glass-panel p-4 rounded-2xl border border-cyan-500/30 bg-cyan-500/5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded-xl bg-cyan-500/10 text-cyan-400">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-          <div>
-            <h4 className="text-xs font-bold text-cyan-300 uppercase tracking-wider">
-              Capacidad y Gobernanza de Cajas (Xion-Pay Guard)
-            </h4>
-            <p className="text-xs text-slate-300 mt-0.5">
-              Consumo actual: <strong className="text-white">{totalActiveRegisters} de 6 Cajas registradoras asignadas</strong> (33% cupo restante disponible).
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <span className="text-[11px] text-slate-400">¿Necesitas más puntos de venta?</span>
-          <button 
-            onClick={() => alert('Para añadir más cajas, dirígete al módulo de Mi Cuenta (Xion-Pay).')}
-            className="text-xs font-bold text-cyan-400 hover:text-cyan-300 underline flex items-center gap-1"
+          <button
+            type="button"
+            onClick={() => handleOpenBranchModal()}
+            className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs transition-colors shrink-0"
           >
-            <span>Adquirir Cajas Add-on</span>
-            <ExternalLink className="w-3 h-3" />
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            <span>Nueva Sucursal</span>
           </button>
         </div>
       </div>
 
-      {/* Filter and Search Bar */}
-      <div className="glass-panel p-4 rounded-2xl border border-slate-800 flex flex-col sm:flex-row items-center justify-between gap-4">
-        <div className="relative flex-1 max-w-md w-full">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            placeholder={activeTab === 'branches' ? "Buscar sucursal por nombre o dirección..." : "Buscar caja registradora, terminal o sucursal..."}
-            value={searchQuery}
-            onChange={e => setSearchQuery(e.target.value)}
-            className="w-full bg-slate-900 border border-slate-800 rounded-xl pl-9 pr-4 py-2 text-xs text-slate-100 placeholder-slate-500 focus:outline-none focus:border-cyan-500"
-          />
-        </div>
-
-        <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-          {activeTab === 'registers' && (
-            <div className="flex items-center gap-1.5 bg-slate-900 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-slate-300">
-              <Store className="w-3.5 h-3.5 text-slate-400" />
-              <select
-                value={branchFilter}
-                onChange={e => setBranchFilter(e.target.value)}
-                className="bg-transparent text-slate-200 focus:outline-none text-xs"
-              >
-                <option value="all">Todas las Sedes</option>
-                {branches.map(b => (
-                  <option key={b.id} value={b.id}>{b.name}</option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {activeTab === 'branches' && (
-            <div className="flex items-center bg-slate-900 p-1 rounded-xl border border-slate-800">
-              <button
-                onClick={() => setViewMode('card')}
-                className={`p-1.5 rounded-lg transition-all ${viewMode === 'card' ? 'bg-cyan-500/20 text-cyan-400' : 'text-slate-400 hover:text-slate-200'}`}
-                title="Vista Tarjetas"
-              >
-                <LayoutGrid className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => setViewMode('list')}
-                className={`p-1.5 rounded-lg transition-all ${viewMode === 'list' ? 'bg-cyan-500/20 text-cyan-400' : 'text-slate-400 hover:text-slate-200'}`}
-                title="Vista Tabla"
-              >
-                <List className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ========================================================
-          TAB 1: SUCURSALES (CARDS / LIST)
-      ======================================================== */}
-      {activeTab === 'branches' && (
-        viewMode === 'card' ? (
-          filteredBranches.length === 0 ? (
-            <div className="glass-panel p-12 text-center rounded-2xl border border-slate-800 text-slate-400">
-              <Store className="w-10 h-10 mx-auto mb-3 text-slate-600" />
-              <p className="text-sm font-semibold text-slate-300">No hay sucursales creadas</p>
-              <p className="text-xs text-slate-500 mt-1">Presiona "Nueva Sucursal" para registrar tu primer punto de venta.</p>
+      {/* Main Split-View: Left Branch Cards (5 cols) + Right Map / Registers Panel (7 cols) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+        {/* LEFT COLUMN: Branch Cards List */}
+        <div className="lg:col-span-5 space-y-3">
+          {filteredBranches.length === 0 ? (
+            <div className="bg-slate-900 border border-slate-800/80 rounded-xl p-10 text-center text-xs text-slate-500">
+              No se encontraron sucursales con los filtros actuales.
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-              {filteredBranches.map(b => (
-              <div key={b.id} className="glass-panel p-6 rounded-2xl border border-slate-800 hover:border-slate-700 transition-all space-y-4">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h4 className="text-base font-bold text-slate-100 flex items-center gap-2">
-                      <span>{b.name}</span>
-                    </h4>
-                    <p className="text-xs text-slate-400 flex items-center gap-1.5 mt-1">
-                      <MapPin className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-                      {b.address}
-                    </p>
-                  </div>
+            filteredBranches.map((branch, idx) => {
+              const isSelected = activeSelectedBranch?.id === branch.id;
+              const bRegs = cashRegisters.filter(r => r.branch_id === branch.id);
+              const activeRegs = bRegs.filter(r => r.is_active);
+              const posLabels = activeRegs.slice(0, 2).map((r, i) => r.name.length <= 10 ? r.name : `POS-0${i + 1}`).join(', ');
+              const salesInfo = branchSalesMap[branch.id] || {
+                usd: bRegs.reduce((s, r) => s + (r.today_sales_total || 0), 0),
+                bs: bRegs.reduce((s, r) => s + (r.today_sales_total || 0), 0) * (exchangeRate || 0),
+              };
+              const syncText = formatRelativeSync(bRegs);
 
-                  <span className={`px-2.5 py-1 rounded-full text-xs font-semibold ${b.is_active ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' : 'bg-slate-800 text-slate-400'}`}>
-                    {b.is_active ? 'Sede Activa' : 'Mantenimiento'}
-                  </span>
-                </div>
-
-                {/* Map Preview Graphic */}
-                <div className="h-32 rounded-xl bg-slate-900 border border-slate-800 flex flex-col items-center justify-center relative overflow-hidden group">
-                  <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-transparent z-10"></div>
-                  <div className="z-20 text-center space-y-1">
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/20 text-cyan-400 border border-cyan-500/30 text-xs font-mono font-bold">
-                      <MapPin className="w-3.5 h-3.5" />
-                      GPS: {b.latitude?.toFixed(4)}, {b.longitude?.toFixed(4)}
+              return (
+                <div
+                  key={branch.id}
+                  onClick={() => {
+                    setSelectedBranchId(branch.id);
+                    setSelectedOverviewMarkerId(branch.id);
+                  }}
+                  className={`rounded-xl p-4 border transition-all cursor-pointer space-y-3.5 ${
+                    isSelected
+                      ? 'bg-[#0F1724] border-cyan-500/50 ring-1 ring-cyan-500/15'
+                      : 'bg-slate-900 border-slate-800/80 hover:border-slate-700'
+                  }`}
+                >
+                  {/* Card Header */}
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 font-bold text-xs flex items-center justify-center shrink-0">
+                      {getInitials(branch.name)}
                     </div>
-                    <div className="text-[11px] text-slate-400 font-medium">
-                      Encargado: <strong className="text-slate-200">{b.manager_name || 'No asignado'}</strong> • Tel: {b.phone}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className="text-sm font-semibold text-slate-100 truncate">{branch.name}</h4>
+                        <span className="px-2 py-0.5 rounded-md bg-slate-800/90 border border-slate-700/70 text-[10px] font-medium text-slate-400">
+                          {idx === 0 ? 'Sede Principal' : 'Sucursal'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-500 truncate mt-0.5">{branch.address || 'Sin dirección registrada'}</p>
                     </div>
                   </div>
-                </div>
 
-                {/* Footer Controls */}
-                <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-2 text-slate-300">
-                    <Monitor className="w-4 h-4 text-cyan-400" />
-                    <span>Cajas registradoras: <strong className="text-white font-mono">{b.active_cash_registers_count} Activas</strong></span>
+                  {/* Registers & Sync Meta */}
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Monitor className="w-3.5 h-3.5 text-slate-500" />
+                      <span>
+                        {activeRegs.length} {activeRegs.length === 1 ? 'Caja activa' : 'Cajas activas'}
+                        {posLabels ? ` (${posLabels})` : ''}
+                      </span>
+                    </span>
+                    <span className="text-slate-700">·</span>
+                    <span className="inline-flex items-center gap-1 text-slate-500">
+                      <RefreshCw className="w-3 h-3" />
+                      <span>{syncText}</span>
+                    </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <button 
-                      onClick={() => {
-                        setBranchFilter(b.id);
-                        setActiveTab('registers');
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-cyan-400 font-semibold border border-slate-700 transition-colors"
+                  {/* Sales & Operational Pill */}
+                  <div className="flex items-end justify-between gap-2 pt-1">
+                    <div>
+                      <div className="text-[10px] text-slate-500">Ventas hoy</div>
+                      <div className="flex items-baseline gap-1.5 mt-0.5">
+                        <span className="text-sm font-bold font-mono text-slate-100">
+                          ${salesInfo.usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-500">
+                          (≈ {salesInfo.bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs)
+                        </span>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
+                        branch.is_active
+                          ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                          : 'bg-slate-800 text-slate-400 border-slate-700'
+                      }`}
                     >
-                      Ver Cajas
-                    </button>
-                    <button 
-                      onClick={() => handleOpenRegisterModal(undefined, b.id)}
-                      className="p-1.5 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-400 hover:bg-cyan-500/20"
-                      title="Agregar Caja a esta sede"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                    <button 
-                      onClick={() => handleOpenBranchModal(b)}
-                      className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-cyan-400"
-                      title="Editar Sucursal"
-                    >
-                      <Edit className="w-3.5 h-3.5" />
-                    </button>
-                    <button 
-                      onClick={() => handleDeleteBranch(b.id)}
-                      className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-rose-400"
-                      title="Eliminar Sucursal"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                      <span className={`w-1.5 h-1.5 rounded-full ${branch.is_active ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                      {branch.is_active ? 'Operativa' : 'Inactiva'}
+                    </span>
                   </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )) : (
-          <div className="glass-panel rounded-2xl p-6 border border-slate-800 overflow-x-auto">
-            <table className="w-full text-left text-sm text-slate-300">
-              <thead className="bg-slate-900/80 text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                <tr>
-                  <th className="p-3.5 rounded-l-xl">Nombre Sucursal</th>
-                  <th className="p-3.5">Dirección / Coordenadas</th>
-                  <th className="p-3.5">Encargado</th>
-                  <th className="p-3.5">Contacto</th>
-                  <th className="p-3.5">Cajas Registradoras</th>
-                  <th className="p-3.5 text-right rounded-r-xl">Acciones</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-800/60">
-                {filteredBranches.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="p-8 text-center text-slate-400 text-xs">
-                      No hay sucursales registradas aún. Presiona "Nueva Sucursal" para agregar una.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredBranches.map(b => (
-                  <tr key={b.id} className="hover:bg-slate-900/40">
-                    <td className="p-3.5 font-bold text-slate-100">{b.name}</td>
-                    <td className="p-3.5 text-xs text-slate-400">
-                      <div>{b.address}</div>
-                      <div className="text-[10px] text-cyan-400 font-mono">({b.latitude?.toFixed(4)}, {b.longitude?.toFixed(4)})</div>
-                    </td>
-                    <td className="p-3.5 text-xs font-semibold text-slate-200">{b.manager_name || 'Gerente General'}</td>
-                    <td className="p-3.5 text-xs">{b.phone}</td>
-                    <td className="p-3.5 font-semibold text-cyan-400 font-mono">{b.active_cash_registers_count} Cajas</td>
-                    <td className="p-3.5 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
+
+                  {/* Footer Actions on Selected Card */}
+                  {isSelected && (
+                    <div className="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedBranchId(branch.id);
+                          setRightPanelView('list');
+                        }}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors"
+                      >
+                        <Monitor className="w-3.5 h-3.5 text-cyan-400" />
+                        <span>Ver cajas</span>
+                      </button>
+
+                      <div className="flex items-center gap-1.5">
                         <button
-                          onClick={() => {
-                            setBranchFilter(b.id);
-                            setActiveTab('registers');
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleOpenBranchModal(branch);
                           }}
-                          className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 text-xs text-cyan-400 font-semibold hover:bg-slate-800"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950/70 hover:bg-slate-800 border border-slate-800 text-slate-200 text-xs font-medium transition-colors"
                         >
-                          Cajas
+                          <Info className="w-3.5 h-3.5 text-slate-400" />
+                          <span>Detalles</span>
                         </button>
                         <button
-                          onClick={() => handleOpenBranchModal(b)}
-                          className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-cyan-400"
-                        >
-                          <Edit className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteBranch(b.id)}
-                          className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-rose-400"
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteBranch(branch.id);
+                          }}
+                          title="Eliminar sucursal"
+                          className="p-1.5 rounded-lg bg-slate-950/70 hover:bg-rose-500/10 border border-slate-800 hover:border-rose-500/30 text-slate-500 hover:text-rose-400 transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
-                    </td>
-                  </tr>
-                )))
-              }
-              </tbody>
-            </table>
-          </div>
-        )
-      )}
-
-      {/* ========================================================
-          TAB 2: CAJAS REGISTRADORAS Y TERMINALES POS
-      ======================================================== */}
-      {activeTab === 'registers' && (
-        filteredRegisters.length === 0 ? (
-          <div className="glass-panel p-12 text-center rounded-2xl border border-slate-800 text-slate-400">
-            <Monitor className="w-10 h-10 mx-auto mb-3 text-slate-600" />
-            <p className="text-sm font-semibold text-slate-300">No hay cajas registradoras</p>
-            <p className="text-xs text-slate-500 mt-1">Presiona "Nueva Caja POS" o "Vincular Terminal" para conectar un terminal de venta.</p>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredRegisters.map(r => (
-            <div key={r.id} className="glass-panel p-5 rounded-2xl border border-slate-800 hover:border-slate-700 transition-all flex flex-col justify-between space-y-4">
-              <div>
-                {/* Header: Name and Status Badge */}
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-bold text-slate-100 flex items-center gap-1.5">
-                      <Monitor className="w-4 h-4 text-cyan-400" />
-                      {r.name}
-                    </h4>
-                    <p className="text-[11px] text-slate-400 mt-0.5 font-medium">{r.branch_name}</p>
-                  </div>
-
-                  <div className="flex flex-col items-end gap-1">
-                    {r.status === 'OPEN' ? (
-                      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-                        EN TURNO
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-400 border border-slate-700/50">
-                        <Clock className="w-3 h-3" />
-                        CERRADA
-                      </span>
-                    )}
-
-                    {r.device_paired ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9px] font-bold bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                        <Tv className="w-2.5 h-2.5" />
-                        <span>EQUIPO AUTORIZADO</span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[9px] font-bold bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                        <KeyRound className="w-2.5 h-2.5" />
-                        <span>PENDIENTE SMART TV</span>
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {/* Hardware UUID and Operator */}
-                <div className="mt-3 p-3 rounded-xl bg-slate-900/80 border border-slate-800/80 space-y-1.5 text-xs">
-                  <div className="flex items-center justify-between text-slate-400">
-                    <span>Hardware UUID:</span>
-                    <span className="font-mono text-[11px] text-slate-200">{r.hardware_uuid}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-slate-400">
-                    <span>Operador actual:</span>
-                    <span className="font-bold text-slate-100">{r.current_operator || 'Ninguno (Turno cerrado)'}</span>
-                  </div>
-                  <div className="flex items-center justify-between text-slate-400 pt-1 border-t border-slate-800/60">
-                    <span>Ventas hoy:</span>
-                    <span className="font-bold text-emerald-400 font-mono">${(r.today_sales_total || 0).toFixed(2)}</span>
-                  </div>
-                  {r.latitude && r.longitude && (
-                    <div className="flex items-center justify-between text-slate-400 pt-1 border-t border-slate-800/60">
-                      <span className="flex items-center gap-1 text-[11px]">
-                        <MapPin className="w-3 h-3 text-rose-500 shrink-0" />
-                        Ubicación:
-                      </span>
-                      <a
-                        href={`https://www.google.com/maps?q=${r.latitude},${r.longitude}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-cyan-400 hover:text-cyan-300 font-medium text-[11px] hover:underline flex items-center gap-1 truncate max-w-[170px]"
-                        title="Ver en Google Maps"
-                      >
-                        <span className="truncate">{r.location_name || `${r.latitude.toFixed(4)}, ${r.longitude.toFixed(4)}`}</span>
-                        <ExternalLink className="w-2.5 h-2.5 shrink-0" />
-                      </a>
                     </div>
                   )}
                 </div>
+              );
+            })
+          )}
+        </div>
 
-                {/* Allowed Payment Methods Badges */}
-                <div className="mt-3">
-                  <div className="text-[10px] text-slate-400 font-semibold mb-1.5">Métodos de Cobro Permitidos:</div>
-                  <div className="flex flex-wrap gap-1">
-                    {(r.payment_methods || []).map(m => (
-                      <span key={m} className="px-2 py-0.5 rounded-md bg-slate-900 border border-slate-800 text-[10px] font-semibold text-slate-300">
-                        {m === 'CASH_USD' ? '$ Efectivo' : m === 'CASH_BS' ? 'Bs. Efectivo' : m === 'PAGO_MOVIL' ? 'Pago Móvil' : m === 'DEBIT_CARD' ? 'Tarjeta / POS' : m}
-                      </span>
-                    ))}
-                    {(!r.payment_methods || r.payment_methods.length === 0) && (
-                      <span className="text-[10px] text-slate-500 italic">Todos los métodos activos</span>
-                    )}
-                  </div>
-                </div>
-              </div>
+        {/* RIGHT COLUMN: Map or Cash Registers Panel */}
+        <div className="lg:col-span-7 bg-slate-900 border border-slate-800/80 rounded-xl overflow-hidden flex flex-col">
+          {/* Panel Header */}
+          <div className="px-4 sm:px-5 py-3.5 border-b border-slate-800/70 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <h3 className="text-sm font-semibold text-slate-100 truncate">
+                {rightPanelView === 'map'
+                  ? 'Ubicación de Sedes'
+                  : `Cajas · ${activeSelectedBranch?.name || 'Todas las Sedes'}`}
+              </h3>
+            </div>
 
-              {/* Action Buttons */}
-              <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              {rightPanelView === 'list' && (
                 <button
-                  onClick={() => handleToggleRegisterStatus(r.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold transition-all ${
-                    r.status === 'OPEN' 
-                      ? 'bg-rose-500/10 text-rose-400 border border-rose-500/20 hover:bg-rose-500/20' 
-                      : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20'
+                  type="button"
+                  onClick={() => handleOpenRegisterModal(undefined, activeSelectedBranch?.id)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-400 text-xs font-semibold transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Nueva Caja</span>
+                </button>
+              )}
+
+              <div className="inline-flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setRightPanelView('list')}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium transition-colors ${
+                    rightPanelView === 'list' ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
                   }`}
                 >
-                  <Power className="w-3 h-3" />
-                  <span>{r.status === 'OPEN' ? 'Cerrar Turno' : 'Abrir Turno'}</span>
+                  <List className="w-3.5 h-3.5" />
+                  <span>Lista</span>
                 </button>
-
-                <div className="flex items-center gap-1.5">
-                  {r.device_paired && (
-                    <button
-                      onClick={() => handleRevokeDevice(r)}
-                      className="p-1.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 hover:bg-rose-500/20"
-                      title="Revocar acceso a este equipo físico (1 Clic)"
-                    >
-                      <ShieldAlert className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                  <button
-                    onClick={() => setAuditModalRegister(r)}
-                    className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-cyan-400"
-                    title="Bitácora y Turnos"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    onClick={() => handleOpenRegisterModal(r)}
-                    className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-cyan-400"
-                    title="Editar Configuración de Caja"
-                  >
-                    <Sliders className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    onClick={() => handleDeleteRegister(r.id)}
-                    className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-400 hover:text-rose-400"
-                    title="Eliminar Caja"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setRightPanelView('map')}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md font-medium transition-colors ${
+                    rightPanelView === 'map' ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <MapIcon className="w-3.5 h-3.5" />
+                  <span>Mapa</span>
+                </button>
               </div>
             </div>
-          ))}
-          </div>
-        )
-      )}
-
-      {/* ========================================================
-          TAB 3: MAPA GLOBAL DE SEDES Y TERMINALES DE CAJA
-      ======================================================== */}
-      {activeTab === 'map' && (
-        <div className="space-y-4">
-          <div className="glass-panel p-4 rounded-2xl border border-slate-800 flex flex-col md:flex-row items-start md:items-center justify-between gap-3">
-            <div>
-              <h4 className="text-sm font-bold text-slate-100 flex items-center gap-2">
-                <MapPin className="w-4 h-4 text-rose-500" />
-                Red Geográfica de Cajas POS y Sucursales (Estilo Google Maps)
-              </h4>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Explora en tiempo real la distribución espacial de {branches.length} sucursales y {cashRegisters.length} terminales de cobro
-              </p>
-            </div>
-            <div className="flex items-center gap-2 text-xs">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-400 border border-blue-500/20 font-medium">
-                <Store className="w-3 h-3" />
-                Sucursal ({branches.length})
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
-                <Monitor className="w-3 h-3" />
-                Caja POS ({cashRegisters.length})
-              </span>
-            </div>
           </div>
 
-          <div className="glass-panel p-2 rounded-2xl border border-slate-800 overflow-hidden shadow-2xl">
-            <LocationMapPicker
-              latitude={branches[0]?.latitude || 10.6417}
-              longitude={branches[0]?.longitude || -71.6125}
-              height="580px"
-              markers={allMarkers}
-              selectedMarkerId={selectedOverviewMarkerId}
-              onMarkerSelect={(marker) => {
-                setSelectedOverviewMarkerId(marker.id);
-              }}
-            />
-          </div>
+          {/* Panel Body */}
+          {rightPanelView === 'map' ? (
+            <div className="relative">
+              <div className="p-2">
+                <LocationMapPicker
+                  latitude={mapCenterLat}
+                  longitude={mapCenterLng}
+                  height="540px"
+                  readOnly={true}
+                  markers={allMarkers}
+                  selectedMarkerId={selectedOverviewMarkerId || activeSelectedBranch?.id}
+                  onMarkerSelect={(marker) => {
+                    setSelectedOverviewMarkerId(marker.id);
+                    const isBranch = branches.some(b => b.id === marker.id);
+                    if (isBranch) setSelectedBranchId(marker.id);
+                  }}
+                />
+              </div>
+
+              {/* Floating Bottom Status Pill */}
+              <div className="absolute bottom-5 left-5 z-[400] inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-slate-950/90 backdrop-blur-md border border-slate-800 text-xs text-slate-200 shadow-lg">
+                <span className="w-2 h-2 rounded-full bg-cyan-400" />
+                <span>
+                  {totalActiveBranches} {totalActiveBranches === 1 ? 'Sede Operativa' : 'Sedes Operativas'} · {totalActiveRegisters} {totalActiveRegisters === 1 ? 'Caja en línea' : 'Cajas en línea'}
+                </span>
+              </div>
+            </div>
+          ) : (
+            <div className="p-4 space-y-3 min-h-[460px]">
+              {selectedBranchRegisters.length === 0 ? (
+                <div className="py-16 text-center space-y-3">
+                  <Monitor className="w-10 h-10 text-slate-700 mx-auto" />
+                  <p className="text-xs text-slate-500">
+                    No hay cajas registradoras asociadas a esta sucursal.
+                  </p>
+                  <div className="flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleOpenRegisterModal(undefined, activeSelectedBranch?.id)}
+                      className="px-3 py-1.5 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold"
+                    >
+                      + Registrar Caja
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleOpenPairingModal}
+                      className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium border border-slate-700"
+                    >
+                      Vincular POS (6 dígitos)
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                selectedBranchRegisters.map(reg => (
+                  <div
+                    key={reg.id}
+                    className="p-4 rounded-xl bg-slate-950/60 border border-slate-800/80 hover:border-slate-700 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Monitor className="w-4 h-4 text-cyan-400 shrink-0" />
+                        <span className="text-sm font-semibold text-slate-100 truncate">{reg.name}</span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${
+                            reg.status === 'OPEN'
+                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+                              : 'bg-slate-800 text-slate-400 border-slate-700'
+                          }`}
+                        >
+                          <span className={`w-1.5 h-1.5 rounded-full ${reg.status === 'OPEN' ? 'bg-emerald-400' : 'bg-slate-500'}`} />
+                          {reg.status === 'OPEN' ? 'En Turno' : 'Cerrada'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-mono truncate">
+                        HW: {reg.hardware_uuid || 'Sin vincular'} · Ventas hoy: ${(reg.today_sales_total || 0).toFixed(2)}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRegisterStatus(reg.id)}
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 text-xs font-medium transition-colors"
+                      >
+                        {reg.status === 'OPEN' ? 'Cerrar' : 'Abrir'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenRegisterModal(reg)}
+                        title="Editar caja"
+                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-cyan-400 transition-colors"
+                      >
+                        <Edit className="w-3.5 h-3.5" />
+                      </button>
+                      {reg.hardware_uuid && (
+                        <button
+                          type="button"
+                          onClick={() => handleRevokeDevice(reg)}
+                          title="Revocar dispositivo"
+                          className="p-1.5 rounded-lg bg-slate-900 hover:bg-amber-500/10 border border-slate-800 text-slate-400 hover:text-amber-400 transition-colors"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRegister(reg.id)}
+                        title="Eliminar caja"
+                        className="p-1.5 rounded-lg bg-slate-900 hover:bg-rose-500/10 border border-slate-800 text-slate-400 hover:text-rose-400 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          )}
         </div>
-      )}
+      </div>
 
       {/* ========================================================
           MODAL 1: NUEVA / EDITAR SUCURSAL
