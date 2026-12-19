@@ -225,43 +225,142 @@ class ComboItemSchema(BaseModel):
     product_name: Optional[str] = None
     quantity: float = Field(..., gt=0)
 
+ALLOWED_UNIT_MEASURES = {"UND", "KG", "LT", "CAJA", "PAQ"}
+
+def normalize_product_type(value: Optional[str]) -> str:
+    raw = (value or "physical").strip().lower()
+    mapping = {
+        "fisico": "physical",
+        "físico": "physical",
+        "physical": "physical",
+        "servicio": "service",
+        "service": "service",
+        "virtual": "virtual",
+        "combo": "virtual",
+    }
+    if raw not in mapping:
+        raise ValueError(f"TipoProducto inválido '{value}'. Valores permitidos: Fisico, Servicio (o physical, service, virtual).")
+    return mapping[raw]
+
+def normalize_tax_type(value: Optional[str]) -> str:
+    raw = (value or "none").strip().lower()
+    mapping = {
+        "exento": "none",
+        "none": "none",
+        "sin impuesto": "none",
+        "iva": "vat",
+        "vat": "vat",
+        "islr": "islr",
+    }
+    if raw not in mapping:
+        raise ValueError(f"RegimenFiscal inválido '{value}'. Valores permitidos: Exento, IVA, ISLR (o none, vat, islr).")
+    return mapping[raw]
+
+def normalize_unit_measure(value: Optional[str]) -> str:
+    raw = (value or "UND").strip().upper()
+    if not raw:
+        return "UND"
+    if raw not in ALLOWED_UNIT_MEASURES:
+        raise ValueError(f"UnidadMedida inválida '{value}'. Valores permitidos: {', '.join(sorted(ALLOWED_UNIT_MEASURES))}.")
+    return raw
+
 class ProductCreate(BaseModel):
-    sku: str
-    name: str
+    sku: str = Field(..., min_length=3, max_length=80)
+    name: str = Field(..., min_length=2, max_length=150)
     barcode: Optional[str] = None
     description: Optional[str] = None
+    category_id: Optional[str] = None
     category: Optional[str] = "General"
     cost_price: float = Field(0.0, ge=0)
-    sale_price: float = Field(..., ge=0)
-    wholesale_price: Optional[float] = 0.0
-    package_quantity: Optional[int] = 1
+    sale_price: float = Field(..., gt=0)
+    wholesale_price: Optional[float] = Field(0.0, ge=0)
+    package_quantity: Optional[int] = Field(1, ge=1)
     product_type: Optional[str] = "physical"
-    tax_type: Optional[str] = "vat"
+    tax_type: Optional[str] = "none"
     unit_measure: Optional[str] = "UND"
-    current_stock: Optional[float] = 0.0
-    min_stock_alert: Optional[float] = 5.0
+    current_stock: Optional[float] = Field(0.0, ge=0)
+    min_stock_alert: Optional[float] = Field(5.0, ge=0)
     image_url: Optional[str] = None
     combo_items: Optional[List[ComboItemSchema]] = []
     branch_id: Optional[str] = None
+
+    @field_validator("sku")
+    @classmethod
+    def clean_sku(cls, v: str) -> str:
+        s = v.strip()
+        if len(s) < 3:
+            raise ValueError("El SKU debe tener al menos 3 caracteres.")
+        return s
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, v: str) -> str:
+        s = v.strip()
+        if len(s) < 2:
+            raise ValueError("El Nombre debe tener al menos 2 caracteres.")
+        return s
+
+    @field_validator("barcode")
+    @classmethod
+    def clean_barcode(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        s = str(v).strip()
+        return s if s else None
+
+    @field_validator("product_type")
+    @classmethod
+    def validate_product_type(cls, v: Optional[str]) -> str:
+        return normalize_product_type(v)
+
+    @field_validator("tax_type")
+    @classmethod
+    def validate_tax_type(cls, v: Optional[str]) -> str:
+        return normalize_tax_type(v)
+
+    @field_validator("unit_measure")
+    @classmethod
+    def validate_unit_measure(cls, v: Optional[str]) -> str:
+        return normalize_unit_measure(v)
+
+class ProductBulkImportRequest(BaseModel):
+    branch_id: Optional[str] = None
+    items: List[Dict[str, Any]] = Field(..., min_length=1)
 
 class ProductUpdate(BaseModel):
     sku: Optional[str] = None
     name: Optional[str] = None
     barcode: Optional[str] = None
     description: Optional[str] = None
+    category_id: Optional[str] = None
     category: Optional[str] = None
-    cost_price: Optional[float] = None
-    sale_price: Optional[float] = None
-    wholesale_price: Optional[float] = None
-    package_quantity: Optional[int] = None
+    cost_price: Optional[float] = Field(None, ge=0)
+    sale_price: Optional[float] = Field(None, gt=0)
+    wholesale_price: Optional[float] = Field(None, ge=0)
+    package_quantity: Optional[int] = Field(None, ge=1)
     product_type: Optional[str] = None
     tax_type: Optional[str] = None
     unit_measure: Optional[str] = None
-    current_stock: Optional[float] = None
-    min_stock_alert: Optional[float] = None
+    current_stock: Optional[float] = Field(None, ge=0)
+    min_stock_alert: Optional[float] = Field(None, ge=0)
     image_url: Optional[str] = None
     combo_items: Optional[List[ComboItemSchema]] = None
     branch_id: Optional[str] = None
+
+    @field_validator("product_type")
+    @classmethod
+    def validate_opt_product_type(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_product_type(v) if v is not None else None
+
+    @field_validator("tax_type")
+    @classmethod
+    def validate_opt_tax_type(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_tax_type(v) if v is not None else None
+
+    @field_validator("unit_measure")
+    @classmethod
+    def validate_opt_unit_measure(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_unit_measure(v) if v is not None else None
 
 class StockAdjustmentDTO(BaseModel):
     product_id: str

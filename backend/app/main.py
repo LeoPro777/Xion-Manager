@@ -168,6 +168,28 @@ async def on_startup():
                 "ALTER TABLE public.cash_sessions ADD COLUMN IF NOT EXISTS expected_cash_usd NUMERIC(12, 2) DEFAULT 0.0;",
                 "ALTER TABLE public.cash_sessions ADD COLUMN IF NOT EXISTS expected_cash_ves NUMERIC(14, 2) DEFAULT 0.0;",
                 "ALTER TABLE public.cash_sessions ADD COLUMN IF NOT EXISTS cash_count_details JSONB;",
+                # Esquema homologado de inventario (Plantilla Oficial Xion-POS: 14 campos)
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS category_id VARCHAR(36) REFERENCES categories(id) ON DELETE SET NULL;",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS category VARCHAR(100) DEFAULT 'General';",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS barcode VARCHAR(80);",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS description TEXT;",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS cost_price NUMERIC(12, 4) DEFAULT 0.0;",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS sale_price NUMERIC(12, 4) DEFAULT 0.0;",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS wholesale_price NUMERIC(12, 4) DEFAULT 0.0;",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS package_quantity INTEGER DEFAULT 1;",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS product_type VARCHAR(20) DEFAULT 'physical';",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS tax_type VARCHAR(20) DEFAULT 'none';",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS unit_measure VARCHAR(20) DEFAULT 'UND';",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS current_stock NUMERIC(12, 4) DEFAULT 0.0;",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS cached_stock_quantity NUMERIC(12, 4) DEFAULT 0.0;",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS min_stock_alert NUMERIC(12, 2) DEFAULT 5.0;",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS image_url TEXT;",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS version INTEGER DEFAULT 1;",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_synced BOOLEAN DEFAULT FALSE;",
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMP WITHOUT TIME ZONE;",
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_products_business_sku_active ON public.products (business_id, UPPER(sku)) WHERE deleted_at IS NULL;",
+                "CREATE INDEX IF NOT EXISTS ix_products_business_barcode ON public.products (business_id, barcode) WHERE barcode IS NOT NULL AND deleted_at IS NULL;",
+                "CREATE INDEX IF NOT EXISTS ix_products_business_category ON public.products (business_id, category_id) WHERE deleted_at IS NULL;",
             ]
             for alter_sql in additive_alters:
                 try:

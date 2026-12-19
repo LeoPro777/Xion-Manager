@@ -1435,6 +1435,38 @@ export const api = {
     return newProd;
   },
 
+  async bulkImportProducts(
+    items: Record<string, any>[],
+    branchId?: string
+  ): Promise<{ status: string; imported_count: number; kardex_entries_created: number; product_ids: string[] }> {
+    const token = localStorage.getItem('xion_auth_token');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await fetch('/api/v1/inventory/products/bulk-import', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        branch_id: branchId && branchId !== 'all' ? branchId : undefined,
+        items
+      })
+    });
+
+    if (!res.ok) {
+      const errData = await res.json().catch(() => null);
+      if (errData?.detail && typeof errData.detail === 'object') {
+        const errList = Array.isArray(errData.detail.errors) ? errData.detail.errors : [];
+        const formatted = errList
+          .slice(0, 8)
+          .map((e: any) => `Fila ${e.row} [${e.field}]: ${e.message}`)
+          .join('\n');
+        throw new Error(`${errData.detail.message || 'Errores de validación'}\n${formatted}`);
+      }
+      throw new Error(errData?.detail || `Error al importar productos (${res.status})`);
+    }
+    return await res.json();
+  },
+
   async updateProduct(id: string, productData: Partial<ProductInventory>): Promise<ProductInventory> {
     try {
       const res = await fetch(`/api/v1/inventory/products/${id}`, {

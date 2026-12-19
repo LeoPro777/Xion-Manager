@@ -387,71 +387,95 @@ export const InventoryPage: React.FC = () => {
     setNewCatDesc('');
   };
 
-  // Excel Export
+  // Excel Export (Plantilla Oficial 14 Campos Xion-POS)
   const handleExportExcel = () => {
-    const rows = items.map(p => ({
-      'SKU': p.sku,
-      'Código de Barras': p.barcode,
-      'Nombre del Producto': p.name,
-      'Descripción': p.description || '',
-      'Categoría': p.category || 'General',
-      'Tipo': p.product_type || 'physical',
-      'Unidad Medida': p.unit_measure || 'UND',
-      'Costo USD': p.cost_price,
-      'Precio Venta USD': p.sale_price,
-      'Precio Mayorista USD': p.wholesale_price || 0,
-      'Cantidad por Bulto': p.package_quantity || 1,
-      'Alerta Stock Mínimo': p.min_stock_alert,
-      'Stock Actual': p.current_stock,
-      'Sucursal': p.branch_name || 'Principal'
-    }));
-    const ws = XLSX.utils.json_to_sheet(rows);
+    const headers = [
+      'SKU', 'CodigoBarras', 'Nombre', 'Descripcion', 'Categoria',
+      'Costo_USD', 'PrecioVenta_USD', 'PrecioMayorista_USD', 'UnidadesPaquete',
+      'StockInicial', 'AlertaStock', 'TipoProducto', 'RegimenFiscal', 'UnidadMedida'
+    ];
+    const aoa: any[][] = [
+      ['XION POS — PLANTILLA OFICIAL DE CARGA MASIVA DE INVENTARIO'],
+      ['Completa tus productos a partir de la fila 4. Al subir este archivo se abrirá el módulo de precarga para revisar y editar antes de guardar.'],
+      headers,
+      ...items.map(p => [
+        p.sku || '',
+        p.barcode || '',
+        p.name || '',
+        p.description || '',
+        p.category || 'General',
+        Number(p.cost_price || 0),
+        Number(p.sale_price || 0),
+        Number(p.wholesale_price || 0),
+        Number(p.package_quantity || 1),
+        Number(p.current_stock || 0),
+        Number(p.min_stock_alert || 0),
+        p.product_type === 'service' ? 'Servicio' : 'Fisico',
+        p.tax_type === 'vat' ? 'IVA' : p.tax_type === 'islr' ? 'ISLR' : 'Exento',
+        (p.unit_measure || 'UND').toUpperCase()
+      ])
+    ];
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 13 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 13 } }];
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Inventario');
+    XLSX.utils.book_append_sheet(wb, ws, 'Plantilla_Inventario');
     XLSX.writeFile(wb, `Inventario_Xion_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
-  // Excel Download Template
+  // Excel Download Template (Exacta Plantilla Oficial 14 Campos + Hoja Instrucciones)
   const handleDownloadTemplate = () => {
-    const templateRows = [
-      {
-        'SKU': 'HAR-PAN-01',
-        'Código de Barras': '7591001001001',
-        'Nombre del Producto': 'Harina de Maíz Blanca 1kg',
-        'Descripción': 'Harina precocida para arepas tradicionales',
-        'Categoría': 'Víveres > Harinas y Granos',
-        'Tipo': 'physical',
-        'Unidad Medida': 'UND',
-        'Costo USD': 0.95,
-        'Precio Venta USD': 1.30,
-        'Precio Mayorista USD': 1.15,
-        'Cantidad por Bulto': 20,
-        'Alerta Stock Mínimo': 15,
-        'Stock Actual': 100
-      },
-      {
-        'SKU': 'ACE-MAIZ-02',
-        'Código de Barras': '7592002002002',
-        'Nombre del Producto': 'Aceite de Maíz 1L',
-        'Descripción': 'Aceite vegetal refinado comestible',
-        'Categoría': 'Víveres > Aceites y Grasas',
-        'Tipo': 'physical',
-        'Unidad Medida': 'UND',
-        'Costo USD': 2.10,
-        'Precio Venta USD': 2.90,
-        'Precio Mayorista USD': 2.65,
-        'Cantidad por Bulto': 12,
-        'Alerta Stock Mínimo': 10,
-        'Stock Actual': 50
-      }
+    const headers = [
+      'SKU', 'CodigoBarras', 'Nombre', 'Descripcion', 'Categoria',
+      'Costo_USD', 'PrecioVenta_USD', 'PrecioMayorista_USD', 'UnidadesPaquete',
+      'StockInicial', 'AlertaStock', 'TipoProducto', 'RegimenFiscal', 'UnidadMedida'
     ];
-    const ws = XLSX.utils.json_to_sheet(templateRows);
+    const sheet1Data: any[][] = [
+      ['XION POS — PLANTILLA OFICIAL DE CARGA MASIVA DE INVENTARIO'],
+      ['Completa tus productos a partir de la fila 4. Al subir este archivo se abrirá el módulo de precarga para revisar y editar antes de guardar.'],
+      headers,
+      ['BEB-001', '759100100101', 'Refresco Cola 2L', 'Botella PET retornable 2 litros', 'Bebidas', 1.25, 2.00, 1.75, 6, 48, 12, 'Fisico', 'IVA', 'UND'],
+      ['VIV-002', '759100200202', 'Harina de Maíz Precocida 1kg', 'Harina blanca enriquecida', 'Víveres', 0.95, 1.35, 1.20, 20, 100, 20, 'Fisico', 'Exento', 'KG'],
+      ['SRV-003', '', 'Servicio de Delivery Urbano', 'Entrega estándar dentro de la ciudad', 'Servicios', 0.00, 3.00, 0.00, 1, 0, 0, 'Servicio', 'Exento', 'UND']
+    ];
+    const ws1 = XLSX.utils.aoa_to_sheet(sheet1Data);
+    ws1['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 13 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 13 } }];
+
+    const instructionsData: any[][] = [
+      ['GUÍA DE CAMPOS — IMPORTACIÓN DE INVENTARIO XION POS'],
+      ['Columna', 'Requisito', 'Tipo', 'Ejemplo / Valores', 'Descripción'],
+      ['SKU', 'Obligatorio (mín. 3 car.)', 'Texto único', 'BEB-001', 'Código interno único del producto. No puede repetirse.'],
+      ['CodigoBarras', 'Opcional', 'Texto numérico', '759100100101', 'Código EAN/UPC escaneable con lector láser.'],
+      ['Nombre', 'Obligatorio (mín. 2 car.)', 'Texto', 'Refresco Cola 2L', 'Nombre comercial visible en caja y tickets.'],
+      ['Descripcion', 'Opcional', 'Texto', 'Botella PET 2L', 'Detalle adicional o presentación del producto.'],
+      ['Categoria', 'Opcional', 'Texto', 'Bebidas', 'Nombre de categoría para organizar y filtrar.'],
+      ['Costo_USD', 'Obligatorio (>= 0)', 'Número decimal', '1.25', 'Costo de adquisición en dólares (para margen y Kardex).'],
+      ['PrecioVenta_USD', 'Obligatorio (> 0)', 'Número decimal', '2.00', 'Precio de venta al detal en USD.'],
+      ['PrecioMayorista_USD', 'Opcional (>= 0)', 'Número decimal', '1.75', 'Precio especial al mayor (0 si no aplica).'],
+      ['UnidadesPaquete', 'Opcional (>= 1)', 'Entero', '6', 'Unidades por bulto/paquete para venta al mayor.'],
+      ['StockInicial', 'Opcional (>= 0)', 'Número', '48', 'Existencia inicial física; genera asiento Kardex IN automático.'],
+      ['AlertaStock', 'Opcional (>= 0)', 'Número', '12', 'Umbral mínimo para activar alerta de reposición.'],
+      ['TipoProducto', 'Obligatorio', 'Lista desplegable', 'Fisico | Servicio', 'Fisico controla inventario; Servicio no descuenta stock.'],
+      ['RegimenFiscal', 'Obligatorio', 'Lista desplegable', 'Exento | IVA | ISLR', 'Régimen tributario aplicable al producto.'],
+      ['UnidadMedida', 'Obligatorio', 'Lista desplegable', 'UND | KG | LT | CAJA | PAQ', 'Unidad de comercialización en caja.']
+    ];
+    const ws2 = XLSX.utils.aoa_to_sheet(instructionsData);
+    ws2['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 4 } }];
+
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, 'Plantilla Carga');
-    XLSX.writeFile(wb, 'Plantilla_Carga_Inventario_Xion.xlsx');
+    XLSX.utils.book_append_sheet(wb, ws1, 'Plantilla_Inventario');
+    XLSX.utils.book_append_sheet(wb, ws2, 'Instrucciones');
+    XLSX.writeFile(wb, 'Plantilla_Inventario_Xion_POS.xlsx');
   };
 
-  // Excel File Upload & Parser
+  const parseExcelCurrency = (val: any, fallback = 0): number => {
+    if (val === undefined || val === null || val === '') return fallback;
+    if (typeof val === 'number') return Number.isFinite(val) ? val : fallback;
+    const cleaned = String(val).replace(/[$BsUSD\s]/gi, '').replace(/,(?=\d{3}\b)/g, '').replace(',', '.');
+    const num = Number(cleaned);
+    return Number.isFinite(num) ? num : fallback;
+  };
+
+  // Excel File Upload & Parser (soporta encabezados en fila 3 de Plantilla_Inventario o fila 1)
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     setImportError('');
     setImportSuccessMsg('');
@@ -463,14 +487,56 @@ export const InventoryPage: React.FC = () => {
       try {
         const bstr = evt.target?.result;
         const wb = XLSX.read(bstr, { type: 'binary' });
-        const wsname = wb.SheetNames[0];
+        const wsname = wb.SheetNames.find(n => n.toLowerCase().includes('plantilla') || n.toLowerCase().includes('inventario')) || wb.SheetNames[0];
         const ws = wb.Sheets[wsname];
-        const data = XLSX.utils.sheet_to_json(ws);
-        if (!data || data.length === 0) {
+        const matrix = XLSX.utils.sheet_to_json<any[]>(ws, { header: 1, defval: '' });
+
+        // Detectar fila de encabezados (fila 3 en plantilla oficial o fila 1 en hojas simples)
+        const headerRowIndex = matrix.findIndex(row =>
+          Array.isArray(row) && row.some(cell => String(cell || '').trim().toUpperCase() === 'SKU')
+        );
+        const startIdx = headerRowIndex >= 0 ? headerRowIndex : 0;
+        const rawHeaders = (matrix[startIdx] || []).map(h => String(h || '').trim());
+        const dataRows = matrix.slice(startIdx + 1).filter(row =>
+          Array.isArray(row) && row.some(cell => String(cell ?? '').trim() !== '')
+        );
+
+        const normalized = dataRows.map(row => {
+          const obj: Record<string, any> = {};
+          rawHeaders.forEach((h, i) => {
+            if (h) obj[h] = row[i];
+          });
+          return {
+            SKU: String(obj['SKU'] ?? obj['sku'] ?? '').trim(),
+            CodigoBarras: String(obj['CodigoBarras'] ?? obj['Código de Barras'] ?? obj['barcode'] ?? '').trim(),
+            Nombre: String(obj['Nombre'] ?? obj['Nombre del Producto'] ?? obj['name'] ?? '').trim(),
+            Descripcion: String(obj['Descripcion'] ?? obj['Descripción'] ?? obj['description'] ?? '').trim(),
+            Categoria: String(obj['Categoria'] ?? obj['Categoría'] ?? obj['category'] ?? 'General').trim() || 'General',
+            Costo_USD: parseExcelCurrency(obj['Costo_USD'] ?? obj['Costo USD'] ?? obj['cost_price'], 0),
+            PrecioVenta_USD: parseExcelCurrency(obj['PrecioVenta_USD'] ?? obj['Precio Venta USD'] ?? obj['sale_price'], 0),
+            PrecioMayorista_USD: parseExcelCurrency(obj['PrecioMayorista_USD'] ?? obj['Precio Mayorista USD'] ?? obj['wholesale_price'], 0),
+            UnidadesPaquete: Math.max(1, Math.round(parseExcelCurrency(obj['UnidadesPaquete'] ?? obj['Cantidad por Bulto'] ?? obj['package_quantity'], 1))),
+            StockInicial: parseExcelCurrency(obj['StockInicial'] ?? obj['Stock Actual'] ?? obj['current_stock'], 0),
+            AlertaStock: parseExcelCurrency(obj['AlertaStock'] ?? obj['Alerta Stock Mínimo'] ?? obj['min_stock_alert'], 5),
+            TipoProducto: (() => {
+              const rawT = String(obj['TipoProducto'] ?? obj['Tipo'] ?? obj['product_type'] ?? 'Fisico').trim().toLowerCase();
+              return rawT === 'servicio' || rawT === 'service' ? 'Servicio' : 'Fisico';
+            })(),
+            RegimenFiscal: (() => {
+              const rawTax = String(obj['RegimenFiscal'] ?? obj['tax_type'] ?? 'Exento').trim().toLowerCase();
+              if (rawTax === 'iva' || rawTax === 'vat') return 'IVA';
+              if (rawTax === 'islr') return 'ISLR';
+              return 'Exento';
+            })(),
+            UnidadMedida: String(obj['UnidadMedida'] ?? obj['Unidad Medida'] ?? obj['unit_measure'] ?? 'UND').trim().toUpperCase() || 'UND'
+          };
+        });
+
+        if (normalized.length === 0) {
           setImportError('El archivo no contiene filas válidas de productos.');
           return;
         }
-        setImportPreview(data);
+        setImportPreview(normalized);
       } catch (err: any) {
         setImportError('No se pudo procesar el archivo Excel: ' + (err.message || 'error desconocido'));
       }
@@ -478,53 +544,32 @@ export const InventoryPage: React.FC = () => {
     reader.readAsBinaryString(file);
   };
 
-  // Confirm Excel Import
+  const handleUpdatePreviewRow = (index: number, field: string, value: any) => {
+    setImportPreview(prev => prev.map((row, i) => (i === index ? { ...row, [field]: value } : row)));
+  };
+
+  const handleRemovePreviewRow = (index: number) => {
+    setImportPreview(prev => prev.filter((_, i) => i !== index));
+  };
+
+  // Confirm Excel Import (Atómico "Todo o Nada" vía /api/v1/inventory/products/bulk-import)
   const handleConfirmImport = async () => {
     if (importPreview.length === 0) return;
     setIsImporting(true);
     setImportError('');
     try {
-      let count = 0;
-      for (const row of importPreview) {
-        const sku = String(row['SKU'] || row['sku'] || `SKU-${Date.now()}-${count}`);
-        const barcode = String(row['Código de Barras'] || row['Codigo de Barras'] || row['barcode'] || '');
-        const name = String(row['Nombre del Producto'] || row['Nombre'] || row['name'] || 'Producto Importado');
-        const cost = Number(row['Costo USD'] || row['Costo'] || row['cost_price'] || 0);
-        const price = Number(row['Precio Venta USD'] || row['Precio'] || row['sale_price'] || 0);
-        const wholesale = Number(row['Precio Mayorista USD'] || row['wholesale_price'] || 0);
-        const pkgQty = Number(row['Cantidad por Bulto'] || row['package_quantity'] || 1);
-        const stock = Number(row['Stock Actual'] || row['Stock'] || row['current_stock'] || 0);
-        const minStock = Number(row['Alerta Stock Mínimo'] || row['min_stock_alert'] || 5);
-        const category = String(row['Categoría'] || row['Categoria'] || row['category'] || 'Víveres');
-        const unit = String(row['Unidad Medida'] || row['unit_measure'] || 'UND');
-
-        await api.createProduct({
-          sku,
-          barcode,
-          name,
-          cost_price: cost,
-          sale_price: price,
-          wholesale_price: wholesale,
-          package_quantity: pkgQty,
-          current_stock: stock,
-          min_stock_alert: minStock,
-          category,
-          unit_measure: unit,
-          product_type: 'physical',
-          tax_type: 'none',
-          branch_id: selectedBranch === 'all' ? 'branch-1' : selectedBranch
-        });
-        count++;
-      }
+      const result = await api.bulkImportProducts(importPreview, selectedBranch);
       await loadData();
-      setImportSuccessMsg(`¡Se importaron ${count} productos exitosamente!`);
+      setImportSuccessMsg(
+        `¡Importación completada! ${result.imported_count} productos creados (${result.kardex_entries_created} asientos Kardex IN).`
+      );
       setImportPreview([]);
       setTimeout(() => {
         setShowExcelModal(false);
         setImportSuccessMsg('');
-      }, 1500);
+      }, 1800);
     } catch (err: any) {
-      setImportError('Error guardando productos: ' + err.message);
+      setImportError(err.message || 'Error guardando productos.');
     } finally {
       setIsImporting(false);
     }
@@ -1671,14 +1716,14 @@ export const InventoryPage: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL 6: Excel Import / Export Flow */}
+      {/* MODAL 6: Excel Import / Export Flow (Plantilla Oficial 14 Campos) */}
       {showExcelModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="glass-panel w-full max-w-2xl p-6 rounded-2xl border border-slate-800 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="glass-panel w-full max-w-5xl p-6 rounded-2xl border border-slate-800 space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h4 className="text-base font-bold text-slate-100 flex items-center gap-2">
                 <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
-                Carga Masiva e Importación desde Excel
+                Carga Masiva e Importación desde Excel (Plantilla Oficial 14 Campos)
               </h4>
               <button onClick={() => setShowExcelModal(false)} className="text-slate-400 hover:text-white">
                 <X className="w-5 h-5" />
@@ -1687,7 +1732,7 @@ export const InventoryPage: React.FC = () => {
 
             <div className="space-y-4 text-xs">
               <p className="text-slate-300">
-                Puedes exportar todo el catálogo actual de inventario o cargar un archivo con nuevos artículos usando nuestra plantilla homologada compatible con Xion-POS.
+                Usa la plantilla oficial homologada con Xion-POS (<span className="font-mono text-cyan-400">SKU, CodigoBarras, Nombre, Descripcion, Categoria, Costo_USD, PrecioVenta_USD, PrecioMayorista_USD, UnidadesPaquete, StockInicial, AlertaStock, TipoProducto, RegimenFiscal, UnidadMedida</span>). Al subirla podrás revisar y editar las filas antes de guardar.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1695,18 +1740,18 @@ export const InventoryPage: React.FC = () => {
                   <div>
                     <div className="font-bold text-slate-200 flex items-center gap-2">
                       <Download className="w-4 h-4 text-emerald-400" />
-                      1. Plantilla Oficial
+                      1. Plantilla Oficial Xion-POS
                     </div>
                     <p className="text-slate-400 text-[11px] mt-1">
-                      Formato XLSX con columnas requeridas (SKU, Código de Barras, Nombre, Costo, Precio, Categoría, Stock).
+                      XLSX con hojas <strong className="text-slate-300">Plantilla_Inventario</strong> e <strong className="text-slate-300">Instrucciones</strong> y ejemplos precargados.
                     </p>
                   </div>
-                  <button 
+                  <button
                     onClick={handleDownloadTemplate}
                     className="w-full py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 font-semibold hover:bg-emerald-500/20 transition-all flex items-center justify-center gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    <span>Descargar Plantilla XLSX</span>
+                    <span>Descargar Plantilla Oficial XLSX</span>
                   </button>
                 </div>
 
@@ -1717,10 +1762,10 @@ export const InventoryPage: React.FC = () => {
                       2. Exportar Catálogo Actual
                     </div>
                     <p className="text-slate-400 text-[11px] mt-1">
-                      Genera un archivo XLSX con todos los artículos activos y sus existencias actuales.
+                      Exporta todos los artículos activos en el mismo formato oficial de 14 columnas.
                     </p>
                   </div>
-                  <button 
+                  <button
                     onClick={handleExportExcel}
                     className="w-full py-2 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 font-semibold hover:bg-cyan-500/20 transition-all flex items-center justify-center gap-1.5"
                   >
@@ -1740,17 +1785,17 @@ export const InventoryPage: React.FC = () => {
                 <label className="border-2 border-dashed border-slate-800 hover:border-cyan-500/50 rounded-xl p-5 text-center text-slate-400 transition-colors block cursor-pointer">
                   <FileSpreadsheet className="w-8 h-8 mx-auto mb-2 text-cyan-400 opacity-80" />
                   <div className="font-medium text-slate-200">Haz clic aquí para seleccionar tu archivo Excel</div>
-                  <div className="text-[10px] text-slate-500 mt-1">Formatos admitidos: .xlsx, .xls, .csv</div>
-                  <input 
-                    type="file" 
-                    accept=".xlsx, .xls, .csv" 
-                    onChange={handleFileUpload} 
-                    className="hidden" 
+                  <div className="text-[10px] text-slate-500 mt-1">Formatos admitidos: .xlsx, .xls, .csv (detecta automáticamente encabezados en fila 3 o fila 1)</div>
+                  <input
+                    type="file"
+                    accept=".xlsx, .xls, .csv"
+                    onChange={handleFileUpload}
+                    className="hidden"
                   />
                 </label>
 
                 {importError && (
-                  <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs">
+                  <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-xs whitespace-pre-line font-mono">
                     {importError}
                   </div>
                 )}
@@ -1762,42 +1807,143 @@ export const InventoryPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* Import Preview Table */}
+                {/* Editable Preload Table */}
                 {importPreview.length > 0 && (
                   <div className="space-y-2 pt-2 border-t border-slate-800">
                     <div className="flex items-center justify-between text-xs font-bold text-slate-200">
-                      <span>Vista Previa: {importPreview.length} filas detectadas</span>
-                      <span className="text-emerald-400">Listo para procesar</span>
+                      <span>Módulo de Precarga Editable: {importPreview.length} filas detectadas</span>
+                      <span className="text-emerald-400">Edita cualquier campo antes de confirmar</span>
                     </div>
-                    <div className="max-h-36 overflow-y-auto rounded-lg border border-slate-800">
-                      <table className="w-full text-left text-[11px] text-slate-300">
-                        <thead className="bg-slate-950 text-slate-500 sticky top-0">
+                    <div className="max-h-64 overflow-auto rounded-lg border border-slate-800">
+                      <table className="w-full text-left text-[11px] text-slate-300 border-collapse">
+                        <thead className="bg-slate-950 text-slate-400 sticky top-0 z-10">
                           <tr>
                             <th className="p-2">SKU</th>
                             <th className="p-2">Nombre</th>
-                            <th className="p-2">Costo</th>
-                            <th className="p-2">Precio</th>
+                            <th className="p-2">Categoría</th>
+                            <th className="p-2">Costo $</th>
+                            <th className="p-2">Venta $</th>
+                            <th className="p-2">Mayor $</th>
                             <th className="p-2">Stock</th>
+                            <th className="p-2">Tipo</th>
+                            <th className="p-2">Fiscal</th>
+                            <th className="p-2">Und</th>
+                            <th className="p-2 text-center">×</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-800">
-                          {importPreview.slice(0, 5).map((r, i) => (
-                            <tr key={i} className="hover:bg-slate-800/40">
-                              <td className="p-2 font-mono text-cyan-400">{r['SKU'] || r['sku'] || '-'}</td>
-                              <td className="p-2 font-medium">{r['Nombre del Producto'] || r['Nombre'] || r['name'] || '-'}</td>
-                              <td className="p-2 font-mono">${Number(r['Costo USD'] || r['Costo'] || r['cost_price'] || 0).toFixed(2)}</td>
-                              <td className="p-2 font-mono text-emerald-400">${Number(r['Precio Venta USD'] || r['Precio'] || r['sale_price'] || 0).toFixed(2)}</td>
-                              <td className="p-2 font-mono font-bold">{r['Stock Actual'] || r['Stock'] || r['current_stock'] || 0}</td>
+                          {importPreview.map((r, i) => (
+                            <tr key={i} className="hover:bg-slate-800/30">
+                              <td className="p-1.5">
+                                <input
+                                  value={r.SKU}
+                                  onChange={e => handleUpdatePreviewRow(i, 'SKU', e.target.value)}
+                                  className="w-24 bg-slate-950 border border-slate-800 rounded px-1.5 py-1 font-mono text-cyan-400"
+                                />
+                              </td>
+                              <td className="p-1.5">
+                                <input
+                                  value={r.Nombre}
+                                  onChange={e => handleUpdatePreviewRow(i, 'Nombre', e.target.value)}
+                                  className="w-40 bg-slate-950 border border-slate-800 rounded px-1.5 py-1 text-slate-100"
+                                />
+                              </td>
+                              <td className="p-1.5">
+                                <input
+                                  value={r.Categoria}
+                                  onChange={e => handleUpdatePreviewRow(i, 'Categoria', e.target.value)}
+                                  className="w-24 bg-slate-950 border border-slate-800 rounded px-1.5 py-1 text-slate-300"
+                                />
+                              </td>
+                              <td className="p-1.5">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  value={r.Costo_USD}
+                                  onChange={e => handleUpdatePreviewRow(i, 'Costo_USD', Number(e.target.value))}
+                                  className="w-16 bg-slate-950 border border-slate-800 rounded px-1.5 py-1 font-mono"
+                                />
+                              </td>
+                              <td className="p-1.5">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0.01"
+                                  value={r.PrecioVenta_USD}
+                                  onChange={e => handleUpdatePreviewRow(i, 'PrecioVenta_USD', Number(e.target.value))}
+                                  className="w-16 bg-slate-950 border border-slate-800 rounded px-1.5 py-1 font-mono text-emerald-400"
+                                />
+                              </td>
+                              <td className="p-1.5">
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  value={r.PrecioMayorista_USD}
+                                  onChange={e => handleUpdatePreviewRow(i, 'PrecioMayorista_USD', Number(e.target.value))}
+                                  className="w-16 bg-slate-950 border border-slate-800 rounded px-1.5 py-1 font-mono"
+                                />
+                              </td>
+                              <td className="p-1.5">
+                                <input
+                                  type="number"
+                                  step="1"
+                                  min="0"
+                                  value={r.StockInicial}
+                                  onChange={e => handleUpdatePreviewRow(i, 'StockInicial', Number(e.target.value))}
+                                  className="w-16 bg-slate-950 border border-slate-800 rounded px-1.5 py-1 font-mono font-bold"
+                                />
+                              </td>
+                              <td className="p-1.5">
+                                <select
+                                  value={r.TipoProducto}
+                                  onChange={e => handleUpdatePreviewRow(i, 'TipoProducto', e.target.value)}
+                                  className="bg-slate-950 border border-slate-800 rounded px-1 py-1 text-slate-200"
+                                >
+                                  <option value="Fisico">Fisico</option>
+                                  <option value="Servicio">Servicio</option>
+                                </select>
+                              </td>
+                              <td className="p-1.5">
+                                <select
+                                  value={r.RegimenFiscal}
+                                  onChange={e => handleUpdatePreviewRow(i, 'RegimenFiscal', e.target.value)}
+                                  className="bg-slate-950 border border-slate-800 rounded px-1 py-1 text-slate-200"
+                                >
+                                  <option value="Exento">Exento</option>
+                                  <option value="IVA">IVA</option>
+                                  <option value="ISLR">ISLR</option>
+                                </select>
+                              </td>
+                              <td className="p-1.5">
+                                <select
+                                  value={r.UnidadMedida}
+                                  onChange={e => handleUpdatePreviewRow(i, 'UnidadMedida', e.target.value)}
+                                  className="bg-slate-950 border border-slate-800 rounded px-1 py-1 text-slate-200"
+                                >
+                                  <option value="UND">UND</option>
+                                  <option value="KG">KG</option>
+                                  <option value="LT">LT</option>
+                                  <option value="CAJA">CAJA</option>
+                                  <option value="PAQ">PAQ</option>
+                                </select>
+                              </td>
+                              <td className="p-1.5 text-center">
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemovePreviewRow(i)}
+                                  className="text-slate-500 hover:text-rose-400 p-1"
+                                  title="Quitar fila"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </td>
                             </tr>
                           ))}
                         </tbody>
                       </table>
                     </div>
-                    {importPreview.length > 5 && (
-                      <div className="text-[10px] text-slate-500 text-right">
-                        Mostrando las primeras 5 de {importPreview.length} filas...
-                      </div>
-                    )}
                   </div>
                 )}
               </div>

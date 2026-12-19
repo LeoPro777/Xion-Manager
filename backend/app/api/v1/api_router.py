@@ -18,7 +18,9 @@ from app.schemas.schemas import (
     PosPushPayload, PosPushResponse,
     SystemSettingsUpdate, SystemSettingsResponse,
     CashDenominationsSchema, DEFAULT_CASH_DENOMINATIONS,
-    ProductCreate, ProductUpdate, ShrinkageCreate, StockTransferCreate,
+    ProductCreate, ProductUpdate, ProductBulkImportRequest,
+    normalize_product_type, normalize_tax_type, normalize_unit_measure,
+    ShrinkageCreate, StockTransferCreate,
     SupplierCreate, SupplierUpdate, PurchaseCreate, PurchasePayDTO,
     PaymentMethodCreate, PaymentMethodUpdate, PaymentMethodResponse,
     XionPayConfigResponse, XionPayPlanSchema, XionPayDestinationAccountSchema,
@@ -59,6 +61,7 @@ from app.models.entities import (
     CashRegister as CashRegisterModel,
     CashRegisterPairing as CashRegisterPairingModel,
     Product as ProductModel,
+    BranchInventory as BranchInventoryModel,
     Category as CategoryModel,
     BusinessSubscription,
     Client as ClientModel,
@@ -4059,6 +4062,69 @@ async def get_branch_inventory(branch_id: str, db: AsyncSession = Depends(get_db
     verify_system_operational()
     return await list_products(branch_id=branch_id, db=db)
 
+async def _resolve_or_create_category(
+    db: AsyncSession,
+    biz_id: str,
+    category_name: Optional[str],
+    category_id: Optional[str] = None
+) -> tuple[Optional[str], str]:
+    clean_name = (category_name or "").strip() or "General"
+    if category_id:
+        res = await db.execute(
+            select(CategoryModel).where(
+                CategoryModel.id == category_id,
+                CategoryModel.business_id == biz_id,
+                CategoryModel.deleted_at.is_(None)
+            )
+        )
+        found = res.scalar_one_or_none()
+        if found:
+            return found.id, found.name
+
+    res = await db.execute(
+        select(CategoryModel).where(
+            CategoryModel.business_id == biz_id,
+            func.lower(CategoryModel.name) == clean_name.lower(),
+            CategoryModel.deleted_at.is_(None)
+        )
+    )
+    existing = res.scalar_one_or_none()
+    if existing:
+        return existing.id, existing.name
+
+    slug_base = "".join(ch if ch.isalnum() else "-" for ch in clean_name.lower()).strip("-") or "general"
+    new_cat = CategoryModel(
+        id=f"cat-{uuid.uuid4().hex[:10]}",
+        business_id=biz_id,
+        name=clean_name,
+        slug=f"{slug_base}-{uuid.uuid4().hex[:4]}",
+        is_active=True,
+        version=1,
+        created_at=datetime.utcnow(),
+        updated_at=datetime.utcnow()
+    )
+    db.add(new_cat)
+    await db.flush()
+    return new_cat.id, new_cat.name
+
+
+async def _resolve_target_branch_id(db: AsyncSession, biz_id: str, requested_branch_id: Optional[str]) -> Optional[str]:
+    if requested_branch_id and requested_branch_id != "all":
+        res = await db.execute(
+            select(BranchModel.id).where(
+                BranchModel.id == requested_branch_id,
+                BranchModel.business_id == biz_id
+            )
+        )
+        found = res.scalar_one_or_none()
+        if found:
+            return found
+    res = await db.execute(
+        select(BranchModel.id).where(BranchModel.business_id == biz_id).limit(1)
+    )
+    return res.scalar_one_or_none()
+
+
 @api_router.post("/inventory/products", status_code=status.HTTP_201_CREATED)
 async def create_product(
     payload: ProductCreate,
@@ -4078,7 +4144,7 @@ async def create_product(
     chk = await db.execute(
         select(ProductModel).where(
             ProductModel.business_id == biz_id,
-            ProductModel.sku == payload.sku,
+            func.upper(ProductModel.sku) == payload.sku.strip().upper(),
             ProductModel.deleted_at.is_(None)
         )
     )
@@ -4089,26 +4155,40 @@ async def create_product(
         )
 
     prod_id = f"prod-{uuid.uuid4().hex[:8]}"
-    barcode = payload.barcode or f"759{int(datetime.utcnow().timestamp())}"
-    current_stock = float(payload.current_stock or 0.0)
+    barcode = payload.barcode.strip() if payload.barcode and str(payload.barcode).strip() else None
+    prod_type = normalize_product_type(payload.product_type)
+    tax_type = normalize_tax_type(payload.tax_type)
+    unit_measure = normalize_unit_measure(payload.unit_measure)
+
+    if prod_type == "service":
+        current_stock = 0.0
+        min_stock_alert = 0.0
+    else:
+        current_stock = float(payload.current_stock or 0.0)
+        min_stock_alert = float(payload.min_stock_alert if payload.min_stock_alert is not None else 5.0)
+
+    resolved_cat_id, resolved_cat_name = await _resolve_or_create_category(
+        db, biz_id, payload.category, getattr(payload, "category_id", None)
+    )
+    resolved_branch_id = await _resolve_target_branch_id(db, biz_id, payload.branch_id)
 
     new_prod = ProductModel(
         id=prod_id,
         business_id=biz_id,
-        category_id=getattr(payload, "category_id", None),
-        category=payload.category or "General",
+        category_id=resolved_cat_id,
+        category=resolved_cat_name,
         barcode=barcode,
-        sku=payload.sku,
-        name=payload.name,
-        description=payload.description or "",
-        cost_price=payload.cost_price,
-        sale_price=payload.sale_price,
-        wholesale_price=payload.wholesale_price or 0.0,
-        package_quantity=payload.package_quantity or 1,
-        product_type=payload.product_type or "physical",
-        tax_type=payload.tax_type or "vat",
-        unit_measure=payload.unit_measure or "UND",
-        min_stock_alert=payload.min_stock_alert or 5.0,
+        sku=payload.sku.strip(),
+        name=payload.name.strip(),
+        description=(payload.description or "").strip() or None,
+        cost_price=float(payload.cost_price or 0.0),
+        sale_price=float(payload.sale_price),
+        wholesale_price=float(payload.wholesale_price or 0.0),
+        package_quantity=int(payload.package_quantity or 1),
+        product_type=prod_type,
+        tax_type=tax_type,
+        unit_measure=unit_measure,
+        min_stock_alert=min_stock_alert,
         image_url=payload.image_url or None,
         is_active=True,
         current_stock=current_stock,
@@ -4121,8 +4201,18 @@ async def create_product(
     db.add(new_prod)
     await db.flush()
 
+    if resolved_branch_id:
+        db.add(BranchInventoryModel(
+            id=f"bi-{uuid.uuid4().hex[:10]}",
+            branch_id=resolved_branch_id,
+            product_id=new_prod.id,
+            current_stock=current_stock,
+            created_at=datetime.utcnow(),
+            updated_at=datetime.utcnow()
+        ))
+
     combo_list = []
-    if payload.combo_items and (payload.product_type == "virtual" or len(payload.combo_items) > 0):
+    if payload.combo_items and (prod_type == "virtual" or len(payload.combo_items) > 0):
         for item in payload.combo_items:
             comp_id = f"comp-{uuid.uuid4().hex[:10]}"
             comp = ProductCompositionModel(
@@ -4138,18 +4228,18 @@ async def create_product(
                 "quantity": float(item.quantity)
             })
 
-    if current_stock > 0 and (payload.product_type or "physical") == "physical":
+    if current_stock > 0 and prod_type == "physical":
         db.add(InventoryTransactionModel(
             id=f"kdx-{uuid.uuid4().hex[:10]}",
             business_id=biz_id,
-            branch_id=payload.branch_id or "branch-1",
+            branch_id=resolved_branch_id or payload.branch_id or "branch-1",
             user_id=usr_id,
             product_id=new_prod.id,
             tx_type="IN",
             reason="MANUAL_ADJUSTMENT",
             quantity=current_stock,
-            unit_cost_usd=payload.cost_price,
-            total_cost_usd=payload.cost_price * current_stock,
+            unit_cost_usd=float(payload.cost_price or 0.0),
+            total_cost_usd=float(payload.cost_price or 0.0) * current_stock,
             reference_id="INITIAL_STOCK",
             created_at=datetime.utcnow()
         ))
@@ -4161,7 +4251,7 @@ async def create_product(
         "id": new_prod.id,
         "product_id": new_prod.id,
         "sku": new_prod.sku,
-        "barcode": new_prod.barcode,
+        "barcode": new_prod.barcode or "",
         "name": new_prod.name,
         "description": new_prod.description or "",
         "category": new_prod.category or "General",
@@ -4171,19 +4261,277 @@ async def create_product(
         "wholesale_price": float(new_prod.wholesale_price or 0.0),
         "package_quantity": new_prod.package_quantity or 1,
         "product_type": new_prod.product_type or "physical",
-        "tax_type": new_prod.tax_type or "vat",
+        "tax_type": new_prod.tax_type or "none",
         "unit_measure": new_prod.unit_measure or "UND",
         "current_stock": float(new_prod.current_stock or 0.0),
-        "min_stock_alert": float(new_prod.min_stock_alert or 5.0),
+        "min_stock_alert": float(new_prod.min_stock_alert or 0.0),
         "image_url": new_prod.image_url,
         "is_active": new_prod.is_active,
         "combo_items": combo_list,
-        "branch_id": payload.branch_id or "branch-1",
-        "branch_name": "Sucursal Principal" if payload.branch_id == "branch-1" else "Sucursal Norte",
+        "branch_id": resolved_branch_id or payload.branch_id or "branch-1",
+        "branch_name": "Sucursal Principal" if (resolved_branch_id or payload.branch_id) == "branch-1" else "Sucursal",
         "created_at": new_prod.created_at.isoformat() if new_prod.created_at else None
     }
     inventory_db.insert(0, res_item)
     return res_item
+
+
+def _parse_numeric_excel(val: Any, default: float = 0.0) -> float:
+    if val is None or val == "":
+        return default
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).strip().replace("$", "").replace("USD", "").replace("Bs", "").replace(" ", "")
+    if "," in s and "." in s:
+        s = s.replace(",", "")
+    elif "," in s:
+        s = s.replace(",", ".")
+    return float(s)
+
+
+@api_router.post("/inventory/products/bulk-import", status_code=status.HTTP_201_CREATED)
+async def bulk_import_products(
+    payload: ProductBulkImportRequest,
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Carga masiva atómica ("Todo o Nada") alineada a la Plantilla Oficial Xion-POS (14 campos):
+    SKU, CodigoBarras, Nombre, Descripcion, Categoria, Costo_USD, PrecioVenta_USD,
+    PrecioMayorista_USD, UnidadesPaquete, StockInicial, AlertaStock, TipoProducto,
+    RegimenFiscal, UnidadMedida.
+    """
+    verify_system_operational()
+    biz_id = "biz-25735853bd36"
+    usr_id = None
+    if authorization and authorization.startswith("Bearer "):
+        tok = decode_access_token(authorization.split(" ")[1])
+        if tok and tok.get("business_id"):
+            biz_id = tok.get("business_id")
+        if tok and tok.get("sub"):
+            usr_id = tok.get("sub")
+
+    existing_skus_res = await db.execute(
+        select(ProductModel.sku).where(
+            ProductModel.business_id == biz_id,
+            ProductModel.deleted_at.is_(None)
+        )
+    )
+    existing_skus = {str(row[0]).strip().upper() for row in existing_skus_res.all() if row[0]}
+
+    errors: List[Dict[str, Any]] = []
+    parsed_rows: List[Dict[str, Any]] = []
+    seen_batch_skus: set[str] = set()
+
+    for idx, raw in enumerate(payload.items):
+        row_num = idx + 1
+        sku = str(raw.get("SKU") or raw.get("sku") or "").strip()
+        barcode_raw = raw.get("CodigoBarras") if raw.get("CodigoBarras") is not None else (
+            raw.get("Código de Barras") if raw.get("Código de Barras") is not None else raw.get("barcode")
+        )
+        barcode = str(barcode_raw).strip() if barcode_raw is not None and str(barcode_raw).strip() else None
+        name = str(raw.get("Nombre") or raw.get("Nombre del Producto") or raw.get("name") or "").strip()
+        description = str(raw.get("Descripcion") or raw.get("Descripción") or raw.get("description") or "").strip() or None
+        category = str(raw.get("Categoria") or raw.get("Categoría") or raw.get("category") or "General").strip() or "General"
+
+        if len(sku) < 3:
+            errors.append({"row": row_num, "sku": sku, "field": "SKU", "message": "SKU obligatorio (mínimo 3 caracteres)."})
+        elif sku.upper() in existing_skus:
+            errors.append({"row": row_num, "sku": sku, "field": "SKU", "message": f"El SKU '{sku}' ya existe en el inventario."})
+        elif sku.upper() in seen_batch_skus:
+            errors.append({"row": row_num, "sku": sku, "field": "SKU", "message": f"El SKU '{sku}' está duplicado dentro del archivo."})
+        else:
+            seen_batch_skus.add(sku.upper())
+
+        if len(name) < 2:
+            errors.append({"row": row_num, "sku": sku, "field": "Nombre", "message": "Nombre obligatorio (mínimo 2 caracteres)."})
+
+        try:
+            cost_val = _parse_numeric_excel(
+                raw.get("Costo_USD") if raw.get("Costo_USD") is not None else raw.get("cost_price"), 0.0
+            )
+            if cost_val < 0:
+                raise ValueError("Debe ser >= 0")
+        except Exception:
+            cost_val = 0.0
+            errors.append({"row": row_num, "sku": sku, "field": "Costo_USD", "message": "Costo_USD inválido (debe ser número >= 0)."})
+
+        try:
+            price_raw = raw.get("PrecioVenta_USD") if raw.get("PrecioVenta_USD") is not None else raw.get("sale_price")
+            if price_raw is None or str(price_raw).strip() == "":
+                raise ValueError("Obligatorio")
+            sale_val = _parse_numeric_excel(price_raw, 0.0)
+            if sale_val <= 0:
+                raise ValueError("Debe ser > 0")
+        except Exception:
+            sale_val = 0.0
+            errors.append({"row": row_num, "sku": sku, "field": "PrecioVenta_USD", "message": "PrecioVenta_USD obligatorio (debe ser > 0)."})
+
+        try:
+            wholesale_val = _parse_numeric_excel(
+                raw.get("PrecioMayorista_USD") if raw.get("PrecioMayorista_USD") is not None else raw.get("wholesale_price"), 0.0
+            )
+            if wholesale_val < 0:
+                raise ValueError("Debe ser >= 0")
+        except Exception:
+            wholesale_val = 0.0
+            errors.append({"row": row_num, "sku": sku, "field": "PrecioMayorista_USD", "message": "PrecioMayorista_USD inválido (debe ser >= 0)."})
+
+        try:
+            pkg_raw = raw.get("UnidadesPaquete") if raw.get("UnidadesPaquete") is not None else raw.get("package_quantity")
+            pkg_qty = int(round(_parse_numeric_excel(pkg_raw, 1.0))) if pkg_raw is not None and str(pkg_raw).strip() != "" else 1
+            if pkg_qty < 1:
+                raise ValueError("Debe ser >= 1")
+        except Exception:
+            pkg_qty = 1
+            errors.append({"row": row_num, "sku": sku, "field": "UnidadesPaquete", "message": "UnidadesPaquete inválido (entero >= 1)."})
+
+        try:
+            stock_val = _parse_numeric_excel(
+                raw.get("StockInicial") if raw.get("StockInicial") is not None else raw.get("current_stock"), 0.0
+            )
+            if stock_val < 0:
+                raise ValueError("Debe ser >= 0")
+        except Exception:
+            stock_val = 0.0
+            errors.append({"row": row_num, "sku": sku, "field": "StockInicial", "message": "StockInicial inválido (debe ser >= 0)."})
+
+        try:
+            alert_val = _parse_numeric_excel(
+                raw.get("AlertaStock") if raw.get("AlertaStock") is not None else raw.get("min_stock_alert"), 5.0
+            )
+            if alert_val < 0:
+                raise ValueError("Debe ser >= 0")
+        except Exception:
+            alert_val = 5.0
+            errors.append({"row": row_num, "sku": sku, "field": "AlertaStock", "message": "AlertaStock inválido (debe ser >= 0)."})
+
+        try:
+            prod_type = normalize_product_type(
+                raw.get("TipoProducto") if raw.get("TipoProducto") is not None else raw.get("product_type")
+            )
+        except ValueError as ve:
+            prod_type = "physical"
+            errors.append({"row": row_num, "sku": sku, "field": "TipoProducto", "message": str(ve)})
+
+        try:
+            tax_type = normalize_tax_type(
+                raw.get("RegimenFiscal") if raw.get("RegimenFiscal") is not None else raw.get("tax_type")
+            )
+        except ValueError as ve:
+            tax_type = "none"
+            errors.append({"row": row_num, "sku": sku, "field": "RegimenFiscal", "message": str(ve)})
+
+        try:
+            unit_measure = normalize_unit_measure(
+                raw.get("UnidadMedida") if raw.get("UnidadMedida") is not None else raw.get("unit_measure")
+            )
+        except ValueError as ve:
+            unit_measure = "UND"
+            errors.append({"row": row_num, "sku": sku, "field": "UnidadMedida", "message": str(ve)})
+
+        if prod_type == "service":
+            stock_val = 0.0
+            alert_val = 0.0
+
+        parsed_rows.append({
+            "sku": sku,
+            "barcode": barcode,
+            "name": name,
+            "description": description,
+            "category": category,
+            "cost_price": cost_val,
+            "sale_price": sale_val,
+            "wholesale_price": wholesale_val,
+            "package_quantity": pkg_qty,
+            "current_stock": stock_val,
+            "min_stock_alert": alert_val,
+            "product_type": prod_type,
+            "tax_type": tax_type,
+            "unit_measure": unit_measure,
+        })
+
+    if errors:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail={
+                "message": f"Se encontraron {len(errors)} error(es) de validación. No se importó ningún producto (modo Todo o Nada).",
+                "errors": errors
+            }
+        )
+
+    resolved_branch_id = await _resolve_target_branch_id(db, biz_id, payload.branch_id)
+    created_ids: List[str] = []
+    kardex_created = 0
+    now = datetime.utcnow()
+
+    for row in parsed_rows:
+        cat_id, cat_name = await _resolve_or_create_category(db, biz_id, row["category"], None)
+        prod_id = f"prod-{uuid.uuid4().hex[:8]}"
+        new_prod = ProductModel(
+            id=prod_id,
+            business_id=biz_id,
+            category_id=cat_id,
+            category=cat_name,
+            barcode=row["barcode"],
+            sku=row["sku"],
+            name=row["name"],
+            description=row["description"],
+            cost_price=row["cost_price"],
+            sale_price=row["sale_price"],
+            wholesale_price=row["wholesale_price"],
+            package_quantity=row["package_quantity"],
+            product_type=row["product_type"],
+            tax_type=row["tax_type"],
+            unit_measure=row["unit_measure"],
+            current_stock=row["current_stock"],
+            cached_stock_quantity=row["current_stock"],
+            min_stock_alert=row["min_stock_alert"],
+            is_active=True,
+            version=1,
+            is_synced=False,
+            created_at=now,
+            updated_at=now
+        )
+        db.add(new_prod)
+        await db.flush()
+
+        if resolved_branch_id:
+            db.add(BranchInventoryModel(
+                id=f"bi-{uuid.uuid4().hex[:10]}",
+                branch_id=resolved_branch_id,
+                product_id=new_prod.id,
+                current_stock=row["current_stock"],
+                created_at=now,
+                updated_at=now
+            ))
+
+        if row["current_stock"] > 0 and row["product_type"] == "physical":
+            db.add(InventoryTransactionModel(
+                id=f"kdx-{uuid.uuid4().hex[:10]}",
+                business_id=biz_id,
+                branch_id=resolved_branch_id or payload.branch_id or "branch-1",
+                user_id=usr_id,
+                product_id=new_prod.id,
+                tx_type="IN",
+                reason="MANUAL_ADJUSTMENT",
+                quantity=row["current_stock"],
+                unit_cost_usd=row["cost_price"],
+                total_cost_usd=row["cost_price"] * row["current_stock"],
+                reference_id="INITIAL_STOCK",
+                created_at=now
+            ))
+            kardex_created += 1
+
+        created_ids.append(new_prod.id)
+
+    await db.commit()
+    return {
+        "status": "SUCCESS",
+        "imported_count": len(created_ids),
+        "kardex_entries_created": kardex_created,
+        "product_ids": created_ids
+    }
 
 @api_router.post("/inventory/products/image")
 async def upload_product_image_endpoint(
