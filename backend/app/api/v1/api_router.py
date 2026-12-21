@@ -1163,6 +1163,25 @@ async def get_current_user_and_session(
     return user, session
 
 
+def _require_tenant_context(authorization: Optional[str]) -> tuple[str, Optional[str]]:
+    """
+    Aislamiento multi-tenant estricto: extrae (business_id, user_id) exclusivamente
+    desde el JWT Bearer validado. Jamás permite fallback a un business_id hardcodeado.
+    """
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Autenticación requerida para acceder a los datos del negocio."
+        )
+    tok = decode_access_token(authorization.split(" ", 1)[1])
+    if not tok or not tok.get("business_id"):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sesión inválida o sin negocio asignado."
+        )
+    return str(tok["business_id"]), tok.get("sub")
+
+
 async def get_optional_current_user(
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
@@ -2561,11 +2580,10 @@ async def list_branches(
             })
 
     recalculate_branch_cash_registers()
-    if current_user:
-        if current_user.business_id:
-            return [b for b in branches_db if b.get("business_id") == current_user.business_id]
-        return []
-    return branches_db
+    if current_user and current_user.business_id:
+        return [b for b in branches_db if b.get("business_id") == current_user.business_id]
+    biz_id, _ = _require_tenant_context(authorization)
+    return [b for b in branches_db if b.get("business_id") == biz_id]
 
 @api_router.get("/branches/{branch_id}")
 async def get_branch(
@@ -2601,7 +2619,10 @@ async def create_branch(
 ):
     verify_system_operational()
     current_user = await get_optional_current_user(authorization, db)
-    biz_id = current_user.business_id if current_user and current_user.business_id else "biz-101"
+    if current_user and current_user.business_id:
+        biz_id = current_user.business_id
+    else:
+        biz_id, _ = _require_tenant_context(authorization)
 
     max_branches = xion_pay_state.get("limits", {}).get("max_branches", 2)
     active_branches = [b for b in branches_db if b.get("business_id") == biz_id and b.get("is_active", True)]
@@ -2691,7 +2712,10 @@ async def list_cash_registers(
 ):
     verify_system_operational()
     current_user = await get_optional_current_user(authorization, db)
-    biz_id = current_user.business_id if current_user else None
+    if current_user and current_user.business_id:
+        biz_id = current_user.business_id
+    else:
+        biz_id, _ = _require_tenant_context(authorization)
 
     # Sincronizar cajas persistidas desde PostgreSQL
     db_cr_res = await db.execute(select(CashRegisterModel))
@@ -2752,7 +2776,10 @@ async def create_cash_register(
 ):
     verify_system_operational()
     current_user = await get_optional_current_user(authorization, db)
-    biz_id = current_user.business_id if current_user and current_user.business_id else "biz-101"
+    if current_user and current_user.business_id:
+        biz_id = current_user.business_id
+    else:
+        biz_id, _ = _require_tenant_context(authorization)
 
     max_pos = xion_pay_state.get("limits", {}).get("max_pos_registers", 4)
     active_count = len([r for r in cash_registers_db if r.get("business_id") == biz_id and r.get("is_active", True)])
@@ -3571,11 +3598,7 @@ async def list_categories(
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
+    biz_id, _ = _require_tenant_context(authorization)
 
     try:
         res = await db.execute(
@@ -3632,11 +3655,7 @@ async def create_category(
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
+    biz_id, _ = _require_tenant_context(authorization)
 
     full_path = payload.name
     if payload.parent_id:
@@ -3675,11 +3694,7 @@ async def list_shrinkage(
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
+    biz_id, _ = _require_tenant_context(authorization)
 
     try:
         res = await db.execute(
@@ -3713,14 +3728,7 @@ async def register_shrinkage(
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    usr_id = None
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
-        if tok and tok.get("sub"):
-            usr_id = tok.get("sub")
+    biz_id, usr_id = _require_tenant_context(authorization)
 
     p_res = await db.execute(
         select(ProductModel).where(
@@ -3806,14 +3814,7 @@ async def adjust_stock(
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    usr_id = None
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
-        if tok and tok.get("sub"):
-            usr_id = tok.get("sub")
+    biz_id, usr_id = _require_tenant_context(authorization)
 
     p_res = await db.execute(
         select(ProductModel).where(
@@ -3949,11 +3950,7 @@ async def list_products(
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
+    biz_id, _ = _require_tenant_context(authorization)
 
     try:
         stmt = select(ProductModel).where(
@@ -4019,6 +4016,7 @@ async def list_products(
 
             item = {
                 "id": p.id,
+                "business_id": p.business_id,
                 "product_id": p.id,
                 "sku": p.sku,
                 "barcode": p.barcode or "",
@@ -4055,7 +4053,7 @@ async def list_products(
         return output
     except Exception as e:
         logger.error(f"[INVENTORY] Error loading products from DB: {e}")
-        items = inventory_db
+        items = [p for p in inventory_db if p.get("business_id") == biz_id]
         if search:
             s_low = search.lower()
             items = [p for p in items if s_low in p.get("name", "").lower() or s_low in p.get("sku", "").lower() or s_low in str(p.get("barcode", "")).lower()]
@@ -4136,14 +4134,7 @@ async def create_product(
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    usr_id = None
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
-        if tok and tok.get("sub"):
-            usr_id = tok.get("sub")
+    biz_id, usr_id = _require_tenant_context(authorization)
 
     chk = await db.execute(
         select(ProductModel).where(
@@ -4306,14 +4297,7 @@ async def bulk_import_products(
     RegimenFiscal, UnidadMedida.
     """
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    usr_id = None
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
-        if tok and tok.get("sub"):
-            usr_id = tok.get("sub")
+    biz_id, usr_id = _require_tenant_context(authorization)
 
     existing_skus_res = await db.execute(
         select(ProductModel.sku).where(
@@ -4687,11 +4671,7 @@ async def update_product(
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
+    biz_id, _ = _require_tenant_context(authorization)
 
     res = await db.execute(
         select(ProductModel).where(
@@ -4791,11 +4771,7 @@ async def delete_product(
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
+    biz_id, _ = _require_tenant_context(authorization)
 
     res = await db.execute(
         select(ProductModel).where(
@@ -4829,11 +4805,7 @@ async def list_kardex_transactions(
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
+    biz_id, _ = _require_tenant_context(authorization)
 
     stmt = (
         select(InventoryTransactionModel, ProductModel.name, ProductModel.sku)
@@ -4924,11 +4896,7 @@ async def list_suppliers(
     Listar proveedores registrados en el negocio con saldo adeudado en CxP.
     """
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
+    biz_id, _ = _require_tenant_context(authorization)
 
     try:
         stmt = select(SupplierModel).where(SupplierModel.business_id == biz_id, SupplierModel.deleted_at == None)
@@ -4971,7 +4939,7 @@ async def list_suppliers(
         pass
 
     # Fallback memoria
-    res = suppliers_db
+    res = [s for s in suppliers_db if s.get("business_id") == biz_id]
     if search:
         s_low = search.lower()
         res = [s for s in res if s_low in s.get("name", "").lower() or s_low in s.get("rif", "").lower()]
@@ -4987,11 +4955,7 @@ async def create_supplier(
     Registrar nuevo proveedor corporativo.
     """
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
+    biz_id, _ = _require_tenant_context(authorization)
 
     sup_id = f"sup-{uuid.uuid4().hex[:10]}"
     now_dt = datetime.utcnow()
@@ -5217,11 +5181,7 @@ async def list_purchases(
     Listar compras históricas y recepciones de mercancía.
     """
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
+    biz_id, _ = _require_tenant_context(authorization)
 
     try:
         stmt = select(PurchaseModel).where(PurchaseModel.business_id == biz_id)
@@ -5375,14 +5335,7 @@ async def create_purchase(
     6. Si es a crédito, asienta la deuda a favor del proveedor y genera registro CHARGE en CxP.
     """
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    usr_id = None
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
-        if tok and tok.get("sub"):
-            usr_id = tok.get("sub")
+    biz_id, usr_id = _require_tenant_context(authorization)
 
     # Resolver sucursal válida existente
     branch_id = payload.branch_id
@@ -6639,9 +6592,18 @@ async def reject_staff_request(payload: dict = Body(...)):
 
 # 6. Audit & Cash Sessions
 @api_router.get("/audit/logs")
-async def get_audit_logs(db: AsyncSession = Depends(get_db)):
+async def get_audit_logs(
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db)
+):
     verify_system_operational()
-    result = await db.execute(select(AuditLogModel).order_by(AuditLogModel.created_at.desc()).limit(100))
+    biz_id, _ = _require_tenant_context(authorization)
+    result = await db.execute(
+        select(AuditLogModel)
+        .where(AuditLogModel.business_id == biz_id)
+        .order_by(AuditLogModel.created_at.desc())
+        .limit(100)
+    )
     logs = result.scalars().all()
     return [
         {
@@ -6658,9 +6620,37 @@ async def get_audit_logs(db: AsyncSession = Depends(get_db)):
     ]
 
 @api_router.get("/audit/cash-sessions")
-async def get_cash_sessions():
+async def get_cash_sessions(
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db)
+):
     verify_system_operational()
-    return cash_sessions_db
+    biz_id, _ = _require_tenant_context(authorization)
+    res = await db.execute(
+        select(CashSessionModel)
+        .where(CashSessionModel.business_id == biz_id)
+        .order_by(CashSessionModel.created_at.desc())
+        .limit(50)
+    )
+    rows = res.scalars().all()
+    if rows:
+        return [
+            {
+                "id": cs.id,
+                "cash_register_name": cs.cash_register_id or "Caja POS",
+                "branch_name": cs.branch_id or "Principal",
+                "opened_by": cs.user_email or "Operador",
+                "opened_at": cs.opening_time.isoformat() if cs.opening_time else "",
+                "closed_at": cs.closing_time.isoformat() if cs.closing_time else None,
+                "initial_cash": float(cs.opening_balance_usd or 0.0),
+                "declared_cash": float(cs.closing_balance_usd) if cs.closing_balance_usd is not None else None,
+                "calculated_cash": float(cs.expected_cash_usd or cs.total_sales_usd or 0.0),
+                "difference": round(float(cs.closing_balance_usd or 0.0) - float(cs.expected_cash_usd or cs.opening_balance_usd or 0.0), 2) if cs.closing_balance_usd is not None else 0.0,
+                "status": "OPEN" if (cs.status or "").lower() == "open" else "CLOSED",
+            }
+            for cs in rows
+        ]
+    return [s for s in cash_sessions_db if s.get("business_id") == biz_id]
 
 # 8. Notifications
 @api_router.get("/notifications")
@@ -9686,7 +9676,7 @@ async def list_clients(
     """
     verify_system_operational()
     current_user = await get_optional_current_user(authorization, db)
-    resolved_biz_id = current_user.business_id if current_user and current_user.business_id else "biz-25735853bd36"
+    resolved_biz_id, _ = _require_tenant_context(authorization)
 
     clients_list = []
     try:
@@ -9761,7 +9751,7 @@ async def create_client(
     """
     verify_system_operational()
     current_user = await get_optional_current_user(authorization, db)
-    resolved_biz_id = current_user.business_id if current_user and current_user.business_id else "biz-25735853bd36"
+    resolved_biz_id, _ = _require_tenant_context(authorization)
 
     clean_name = payload.name.strip()
     clean_id_number = payload.identification_number.strip().upper()
@@ -10168,19 +10158,8 @@ async def create_sale_transaction(
     """
     verify_system_operational()
 
-    # 1. Determinar business_id y sucursal
-    biz_id = "biz-25735853bd36"
-    usr_id = None
-    if authorization and authorization.startswith("Bearer "):
-        token = authorization.split(" ")[1]
-        try:
-            tok_data = decode_access_token(token)
-            if tok_data and tok_data.get("business_id"):
-                biz_id = tok_data.get("business_id")
-            if tok_data and tok_data.get("sub"):
-                usr_id = tok_data.get("sub")
-        except Exception:
-            pass
+    # 1. Determinar business_id y sucursal (aislamiento estricto)
+    biz_id, usr_id = _require_tenant_context(authorization)
 
     # Resolver sucursal válida existente en base de datos
     branch_id = payload.branch_id
@@ -10493,11 +10472,7 @@ async def list_sales(
     Listar ventas históricas y en tiempo real con soporte multi-tenant y filtros.
     """
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
+    biz_id, _ = _require_tenant_context(authorization)
 
     # Intentar consulta PostgreSQL
     try:
@@ -10852,11 +10827,7 @@ async def list_delivery_notes(
     Listar Notas de Entrega / Despacho emitidas con respecto al business_id.
     """
     verify_system_operational()
-    biz_id = "biz-25735853bd36"
-    if authorization and authorization.startswith("Bearer "):
-        tok = decode_access_token(authorization.split(" ")[1])
-        if tok and tok.get("business_id"):
-            biz_id = tok.get("business_id")
+    biz_id, _ = _require_tenant_context(authorization)
 
     try:
         res = await db.execute(select(DeliveryNoteModel).where(DeliveryNoteModel.business_id == biz_id).order_by(DeliveryNoteModel.created_at.desc()).limit(50))
@@ -10880,14 +10851,21 @@ async def list_delivery_notes(
 @api_router.post("/delivery-notes/{id}/void")
 async def void_delivery_note(
     id: str,
+    authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Anular Nota de Entrega emitida.
+    Anular Nota de Entrega emitida (aislada por business_id).
     """
     verify_system_operational()
+    biz_id, _ = _require_tenant_context(authorization)
     try:
-        res = await db.execute(select(DeliveryNoteModel).where(DeliveryNoteModel.id == id))
+        res = await db.execute(
+            select(DeliveryNoteModel).where(
+                DeliveryNoteModel.id == id,
+                DeliveryNoteModel.business_id == biz_id
+            )
+        )
         dn = res.scalar_one_or_none()
         if dn:
             dn.status = "ANULADA"

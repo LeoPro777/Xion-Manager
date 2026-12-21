@@ -12,6 +12,7 @@ os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///:memory:")
 os.environ.setdefault("SECRET_KEY", "test-secret-key-inventory-excel")
 
 from app.core.database import Base, get_db
+from app.core.security import create_access_token
 from app.models.entities import Business, Branch, Product, Category, InventoryTransaction, BranchInventory
 from app.main import app
 
@@ -51,6 +52,8 @@ async def test_bulk_import_official_14_columns_and_atomicity(async_session: Asyn
         yield async_session
 
     app.dependency_overrides[get_db] = override_get_db
+    token = create_access_token({"sub": "usr-test-1", "business_id": "biz-25735853bd36", "role": "OWNER"})
+    auth = {"Authorization": f"Bearer {token}"}
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -108,7 +111,7 @@ async def test_bulk_import_official_14_columns_and_atomicity(async_session: Asyn
                     },
                 ],
             }
-            resp = await client.post("/api/v1/inventory/products/bulk-import", json=payload)
+            resp = await client.post("/api/v1/inventory/products/bulk-import", headers=auth, json=payload)
             assert resp.status_code == 201, resp.text
             data = resp.json()
             assert data["imported_count"] == 3
@@ -174,7 +177,7 @@ async def test_bulk_import_official_14_columns_and_atomicity(async_session: Asyn
                     },
                 ],
             }
-            resp_bad = await client.post("/api/v1/inventory/products/bulk-import", json=bad_payload)
+            resp_bad = await client.post("/api/v1/inventory/products/bulk-import", headers=auth, json=bad_payload)
             assert resp_bad.status_code == 422
             # Confirmar que NEW-999 NO fue insertado (rollback/Todo o Nada)
             check_new = (await async_session.execute(select(Product).where(Product.sku == "NEW-999"))).scalar_one_or_none()

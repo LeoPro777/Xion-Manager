@@ -47,6 +47,15 @@ function authHeaders(extraHeaders: Record<string, string> = {}): Record<string, 
   };
 }
 
+function authFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const token = typeof localStorage !== 'undefined' ? localStorage.getItem('xion_access_token') : null;
+  const headers = new Headers(init.headers || {});
+  if (token && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  return fetch(input, { ...init, headers });
+}
+
 let mockInventory: ProductInventory[] = [];
 
 let mockSuppliers: SupplierItem[] = [];
@@ -355,7 +364,7 @@ export const api = {
 
   // Exchange Rate & System Settings
   async getExchangeRate(): Promise<SystemSettings> {
-    const res = await fetch('/api/v1/settings/exchange-rate', {
+    const res = await authFetch('/api/v1/settings/exchange-rate', {
       headers: authHeaders()
     });
     if (!res.ok) {
@@ -395,7 +404,7 @@ export const api = {
       currency_symbol: rateData.currency_symbol ?? 'Bs.'
     };
 
-    const res = await fetch('/api/v1/settings/exchange-rate', {
+    const res = await authFetch('/api/v1/settings/exchange-rate', {
       method: 'PUT',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload)
@@ -426,7 +435,7 @@ export const api = {
   async getCashDenominations(): Promise<{ USD: number[]; VES: number[] }> {
     const defaults = { USD: [1, 2, 5, 10, 20, 50, 100], VES: [5, 10, 20, 50, 100, 200, 500] };
     try {
-      const res = await fetch('/api/v1/settings/cash-denominations', {
+      const res = await authFetch('/api/v1/settings/cash-denominations', {
         headers: authHeaders()
       });
       if (res.ok) {
@@ -443,7 +452,7 @@ export const api = {
   },
 
   async updateCashDenominations(denoms: { USD: number[]; VES: number[] }): Promise<{ USD: number[]; VES: number[] }> {
-    const res = await fetch('/api/v1/settings/cash-denominations', {
+    const res = await authFetch('/api/v1/settings/cash-denominations', {
       method: 'PUT',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(denoms)
@@ -462,7 +471,7 @@ export const api = {
   // Auth & Session
   async loginWithGoogle(idToken: string): Promise<User> {
     try {
-      const res = await fetch('/api/v1/auth/google', {
+      const res = await authFetch('/api/v1/auth/google', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id_token: idToken })
@@ -488,7 +497,7 @@ export const api = {
 
   async loginWithCredentials(email: string, password: string): Promise<User> {
     try {
-      const res = await fetch('/api/v1/auth/login', {
+      const res = await authFetch('/api/v1/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password })
@@ -514,7 +523,7 @@ export const api = {
 
   async registerUser(data: { full_name: string; email: string; password: string; phone?: string }): Promise<User> {
     try {
-      const res = await fetch('/api/v1/auth/register', {
+      const res = await authFetch('/api/v1/auth/register', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -540,7 +549,7 @@ export const api = {
 
   async completeOnboarding(payload: any): Promise<any> {
     try {
-      const res = await fetch('/api/v1/onboarding/complete', {
+      const res = await authFetch('/api/v1/onboarding/complete', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload)
@@ -559,7 +568,7 @@ export const api = {
 
   async loginBypass(role: Role = 'OWNER'): Promise<User> {
     try {
-      const res = await fetch('/api/v1/auth/login-bypass', {
+      const res = await authFetch('/api/v1/auth/login-bypass', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ role })
@@ -604,7 +613,7 @@ export const api = {
   // Perfil, Preferencias del Usuario y Gestión de Sesiones JWT
   async getUserProfile(): Promise<{ user: User; preferences: UserPreference; session?: UserSession }> {
     const token = localStorage.getItem('xion_access_token');
-    const res = await fetch('/api/v1/users/me', {
+    const res = await authFetch('/api/v1/users/me', {
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { 'Authorization': `Bearer ${token}` } : {})
@@ -655,7 +664,7 @@ export const api = {
 
   async getUserPreferences(): Promise<UserPreference> {
     const token = localStorage.getItem('xion_access_token');
-    const res = await fetch('/api/v1/users/me/preferences', {
+    const res = await authFetch('/api/v1/users/me/preferences', {
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { 'Authorization': `Bearer ${token}` } : {})
@@ -669,7 +678,7 @@ export const api = {
 
   async updateUserPreferences(preferences: Partial<UserPreference>): Promise<UserPreference> {
     const token = localStorage.getItem('xion_access_token');
-    const res = await fetch('/api/v1/users/me/preferences', {
+    const res = await authFetch('/api/v1/users/me/preferences', {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -685,7 +694,7 @@ export const api = {
 
   async getUserSessions(): Promise<UserSession[]> {
     const token = localStorage.getItem('xion_access_token');
-    const res = await fetch('/api/v1/auth/sessions', {
+    const res = await authFetch('/api/v1/auth/sessions', {
       headers: {
         'Content-Type': 'application/json',
         ...(token ? { 'Authorization': `Bearer ${token}` } : {})
@@ -697,7 +706,7 @@ export const api = {
 
   async revokeSession(sessionId: string): Promise<void> {
     const token = localStorage.getItem('xion_access_token');
-    const res = await fetch(`/api/v1/auth/sessions/${sessionId}`, {
+    const res = await authFetch(`/api/v1/auth/sessions/${sessionId}`, {
       method: 'DELETE',
       headers: {
         ...(token ? { 'Authorization': `Bearer ${token}` } : {})
@@ -710,7 +719,7 @@ export const api = {
     const token = localStorage.getItem('xion_access_token');
     try {
       if (token) {
-        await fetch('/api/v1/auth/logout', {
+        await authFetch('/api/v1/auth/logout', {
           method: 'POST',
           headers: { 'Authorization': `Bearer ${token}` }
         });
@@ -719,6 +728,15 @@ export const api = {
     localStorage.removeItem('xion_access_token');
     localStorage.removeItem('xion_user');
     localStorage.removeItem('xion_user_preferences');
+    mockInventory = [];
+    mockSuppliers = [];
+    mockPurchases = [];
+    mockTransfers = [];
+    mockShrinkages = [];
+    mockCategories = [];
+    mockSupplierLedger = {};
+    mockClients = [];
+    mockClientLedger = {};
   },
 
   // 1. Dashboard
@@ -729,7 +747,7 @@ export const api = {
       if (days) params.append('days', String(days));
       const qs = params.toString();
       const url = qs ? `/api/v1/dashboard/metrics?${qs}` : '/api/v1/dashboard/metrics';
-      const res = await fetch(url, {
+      const res = await authFetch(url, {
         headers: authHeaders()
       });
       if (res.ok) {
@@ -757,7 +775,7 @@ export const api = {
   // 2. Branches & Cash Registers
   async getBranches(): Promise<Branch[]> {
     try {
-      const res = await fetch('/api/v1/branches', {
+      const res = await authFetch('/api/v1/branches', {
         headers: authHeaders()
       });
       if (res.ok) {
@@ -773,7 +791,7 @@ export const api = {
 
   async createBranch(branchData: Partial<Branch>): Promise<Branch> {
     try {
-      const res = await fetch('/api/v1/branches', {
+      const res = await authFetch('/api/v1/branches', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(branchData)
@@ -806,7 +824,7 @@ export const api = {
 
   async updateBranch(id: string, branchData: Partial<Branch>): Promise<Branch> {
     try {
-      const res = await fetch(`/api/v1/branches/${id}`, {
+      const res = await authFetch(`/api/v1/branches/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(branchData)
@@ -825,7 +843,7 @@ export const api = {
 
   async deleteBranch(id: string): Promise<void> {
     try {
-      await fetch(`/api/v1/branches/${id}`, { method: 'DELETE' });
+      await authFetch(`/api/v1/branches/${id}`, { method: 'DELETE' });
     } catch {
       // offline fallback
     }
@@ -836,7 +854,7 @@ export const api = {
   async getCashRegisters(branchId?: string): Promise<CashRegister[]> {
     try {
       const url = branchId && branchId !== 'all' ? `/api/v1/cash-registers?branch_id=${branchId}` : '/api/v1/cash-registers';
-      const res = await fetch(url, {
+      const res = await authFetch(url, {
         headers: authHeaders()
       });
       if (res.ok) {
@@ -855,7 +873,7 @@ export const api = {
 
   async createCashRegister(registerData: Partial<CashRegister>): Promise<CashRegister> {
     try {
-      const res = await fetch('/api/v1/cash-registers', {
+      const res = await authFetch('/api/v1/cash-registers', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(registerData)
@@ -892,7 +910,7 @@ export const api = {
 
   async updateCashRegister(id: string, registerData: Partial<CashRegister>): Promise<CashRegister> {
     try {
-      const res = await fetch(`/api/v1/cash-registers/${id}`, {
+      const res = await authFetch(`/api/v1/cash-registers/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(registerData)
@@ -921,7 +939,7 @@ export const api = {
 
   async deleteCashRegister(id: string): Promise<void> {
     try {
-      await fetch(`/api/v1/cash-registers/${id}`, { method: 'DELETE' });
+      await authFetch(`/api/v1/cash-registers/${id}`, { method: 'DELETE' });
     } catch {
       // offline fallback
     }
@@ -930,7 +948,7 @@ export const api = {
 
   async toggleCashRegisterStatus(id: string, operatorName: string = 'Operador POS'): Promise<CashRegister> {
     try {
-      const res = await fetch(`/api/v1/cash-registers/${id}/toggle-status?operator_name=${encodeURIComponent(operatorName)}`, {
+      const res = await authFetch(`/api/v1/cash-registers/${id}/toggle-status?operator_name=${encodeURIComponent(operatorName)}`, {
         method: 'POST'
       });
       if (res.ok) {
@@ -967,7 +985,7 @@ export const api = {
     branch_id?: string;
   }): Promise<{ pairing_code: string; expires_in_seconds: number; qr_payload: string; request?: any }> {
     try {
-      const res = await fetch('/api/v1/cash-registers/request-pairing', {
+      const res = await authFetch('/api/v1/cash-registers/request-pairing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -999,7 +1017,7 @@ export const api = {
   }> {
     const cleanCode = pairingCode.replace(/\D/g, '').trim() || pairingCode.trim();
     try {
-      const res = await fetch(`/api/v1/cash-registers/pairing-status/${cleanCode}`);
+      const res = await authFetch(`/api/v1/cash-registers/pairing-status/${cleanCode}`);
       if (res.ok) {
         return await res.json();
       }
@@ -1014,7 +1032,7 @@ export const api = {
 
   async getPendingCashRegisterRequests(): Promise<CashRegisterPairingRequest[]> {
     try {
-      const res = await fetch('/api/v1/cash-registers/pending-requests', {
+      const res = await authFetch('/api/v1/cash-registers/pending-requests', {
         headers: authHeaders()
       });
       if (res.ok) {
@@ -1031,7 +1049,7 @@ export const api = {
     businessId?: string
   ): Promise<{ status: string; message: string; cash_register: CashRegister; device_token_preview?: string }> {
     const cleanCode = pairingCode.replace(/\D/g, '').trim();
-    const res = await fetch('/api/v1/cash-registers/approve-request', {
+    const res = await authFetch('/api/v1/cash-registers/approve-request', {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
@@ -1053,7 +1071,7 @@ export const api = {
 
   async rejectCashRegisterRequest(pairingCode: string): Promise<{ message: string; status: string }> {
     const cleanCode = pairingCode.replace(/\D/g, '').trim();
-    const res = await fetch('/api/v1/cash-registers/reject-request', {
+    const res = await authFetch('/api/v1/cash-registers/reject-request', {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ pairing_code: cleanCode })
@@ -1066,7 +1084,7 @@ export const api = {
 
   async revokeCashRegisterDevice(registerId: string): Promise<CashRegister> {
     try {
-      const res = await fetch(`/api/v1/cash-registers/${registerId}/revoke-device`, {
+      const res = await authFetch(`/api/v1/cash-registers/${registerId}/revoke-device`, {
         method: 'POST',
         headers: authHeaders()
       });
@@ -1134,7 +1152,7 @@ export const api = {
   // Flujo de Vinculación de Personal con Código Numérico de 6 Dígitos y QR
   async requestStaffPairing(payload: { user_id?: string; email?: string; full_name?: string; role?: Role; pairing_code?: string }): Promise<{ pairing_code: string; expires_in_seconds: number; qr_payload: string }> {
     try {
-      const res = await fetch('/api/v1/staff/request-pairing', {
+      const res = await authFetch('/api/v1/staff/request-pairing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -1156,7 +1174,7 @@ export const api = {
   async getStaffPairingStatus(pairingCode: string): Promise<{ status: 'PENDING' | 'APPROVED' | 'EXPIRED' | 'REJECTED'; message?: string; role?: Role; branch_id?: string; branch_name?: string }> {
     const cleanCode = pairingCode.replace(/[^0-9]/g, '').trim() || pairingCode.trim();
     try {
-      const res = await fetch(`/api/v1/staff/pairing-status/${cleanCode}`);
+      const res = await authFetch(`/api/v1/staff/pairing-status/${cleanCode}`);
       if (res.ok) {
         return await res.json();
       }
@@ -1171,7 +1189,7 @@ export const api = {
 
   async confirmStaffPairing(payload: { pairing_code: string; branch_id?: string; role?: Role; user_id?: string }): Promise<{ status: string; message: string; role?: Role; branch_id?: string; branch_name?: string; onboarding_completed: boolean }> {
     try {
-      const res = await fetch('/api/v1/staff/confirm-pairing', {
+      const res = await authFetch('/api/v1/staff/confirm-pairing', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -1202,7 +1220,7 @@ export const api = {
 
   async getPendingStaffPairingRequests(): Promise<any[]> {
     try {
-      const res = await fetch('/api/v1/staff/pending-requests');
+      const res = await authFetch('/api/v1/staff/pending-requests');
       if (res.ok) {
         return await res.json();
       }
@@ -1212,7 +1230,7 @@ export const api = {
 
   async approveStaffPairingRequest(pairingCode: string, branchId?: string, role?: Role, businessId?: string): Promise<{ message: string; business_id?: string; request?: any }> {
     try {
-      const res = await fetch('/api/v1/staff/approve-request', {
+      const res = await authFetch('/api/v1/staff/approve-request', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ pairing_code: pairingCode, branch_id: branchId, role, business_id: businessId })
@@ -1232,7 +1250,7 @@ export const api = {
 
   async rejectStaffPairingRequest(pairingCode: string): Promise<{ message: string }> {
     try {
-      const res = await fetch('/api/v1/staff/reject-request', {
+      const res = await authFetch('/api/v1/staff/reject-request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pairing_code: pairingCode })
@@ -1255,7 +1273,7 @@ export const api = {
       const payload: any = { user_id: userId };
       if (basicInfo?.full_name) payload.full_name = basicInfo.full_name;
       if (basicInfo?.phone) payload.phone = basicInfo.phone;
-      const res = await fetch('/api/v1/staff/select-collaborator-role', {
+      const res = await authFetch('/api/v1/staff/select-collaborator-role', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload)
@@ -1339,7 +1357,7 @@ export const api = {
   // 3. Inventory, Products, Shrinkage & Transfers
   async getCategories(): Promise<CategoryItem[]> {
     try {
-      const res = await fetch('/api/v1/inventory/categories');
+      const res = await authFetch('/api/v1/inventory/categories');
       if (res.ok) {
         return await res.json();
       }
@@ -1351,7 +1369,7 @@ export const api = {
 
   async createCategory(catData: Partial<CategoryItem>): Promise<CategoryItem> {
     try {
-      const res = await fetch('/api/v1/inventory/categories', {
+      const res = await authFetch('/api/v1/inventory/categories', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(catData)
@@ -1383,7 +1401,7 @@ export const api = {
   async getInventory(branchId?: string): Promise<ProductInventory[]> {
     try {
       const url = branchId ? `/api/v1/inventory?branch_id=${branchId}` : '/api/v1/inventory';
-      const res = await fetch(url);
+      const res = await authFetch(url);
       if (res.ok) {
         return await res.json();
       }
@@ -1398,7 +1416,7 @@ export const api = {
 
   async createProduct(productData: Partial<ProductInventory>): Promise<ProductInventory> {
     try {
-      const res = await fetch('/api/v1/inventory/products', {
+      const res = await authFetch('/api/v1/inventory/products', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(productData)
@@ -1441,7 +1459,7 @@ export const api = {
     items: Record<string, any>[],
     branchId?: string
   ): Promise<{ status: string; imported_count: number; kardex_entries_created: number; product_ids: string[] }> {
-    const res = await fetch('/api/v1/inventory/products/bulk-import', {
+    const res = await authFetch('/api/v1/inventory/products/bulk-import', {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
@@ -1467,7 +1485,7 @@ export const api = {
 
   async updateProduct(id: string, productData: Partial<ProductInventory>): Promise<ProductInventory> {
     try {
-      const res = await fetch(`/api/v1/inventory/products/${id}`, {
+      const res = await authFetch(`/api/v1/inventory/products/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(productData)
@@ -1492,7 +1510,7 @@ export const api = {
 
   async deleteProduct(id: string): Promise<void> {
     try {
-      await fetch(`/api/v1/inventory/products/${id}`, { method: 'DELETE' });
+      await authFetch(`/api/v1/inventory/products/${id}`, { method: 'DELETE' });
     } catch {
       // offline fallback
     }
@@ -1501,7 +1519,7 @@ export const api = {
 
   async adjustStock(dto: StockAdjustmentDTO): Promise<ProductInventory> {
     try {
-      const res = await fetch('/api/v1/inventory/adjust-stock', {
+      const res = await authFetch('/api/v1/inventory/adjust-stock', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(dto)
@@ -1528,7 +1546,7 @@ export const api = {
 
   async registerShrinkage(data: Partial<InventoryShrinkage>): Promise<InventoryShrinkage> {
     try {
-      const res = await fetch('/api/v1/inventory/shrinkage', {
+      const res = await authFetch('/api/v1/inventory/shrinkage', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -1561,7 +1579,7 @@ export const api = {
 
   async getShrinkage(): Promise<InventoryShrinkage[]> {
     try {
-      const res = await fetch('/api/v1/inventory/shrinkage');
+      const res = await authFetch('/api/v1/inventory/shrinkage');
       if (res.ok) {
         return await res.json();
       }
@@ -1574,7 +1592,7 @@ export const api = {
   async getInventoryTransactions(productId?: string): Promise<InventoryTransaction[]> {
     try {
       const url = productId ? `/api/v1/inventory/transactions?product_id=${productId}` : '/api/v1/inventory/transactions';
-      const res = await fetch(url);
+      const res = await authFetch(url);
       if (res.ok) {
         return await res.json();
       }
@@ -1614,7 +1632,7 @@ export const api = {
   // 4. Purchases & Suppliers
   async getSuppliers(): Promise<SupplierItem[]> {
     try {
-      const res = await fetch('/api/v1/suppliers');
+      const res = await authFetch('/api/v1/suppliers');
       if (res.ok) {
         return await res.json();
       }
@@ -1626,7 +1644,7 @@ export const api = {
 
   async createSupplier(data: Partial<SupplierItem>): Promise<SupplierItem> {
     try {
-      const res = await fetch('/api/v1/suppliers', {
+      const res = await authFetch('/api/v1/suppliers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -1658,7 +1676,7 @@ export const api = {
 
   async updateSupplier(id: string, data: Partial<SupplierItem>): Promise<SupplierItem> {
     try {
-      const res = await fetch(`/api/v1/suppliers/${id}`, {
+      const res = await authFetch(`/api/v1/suppliers/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -1677,7 +1695,7 @@ export const api = {
 
   async deleteSupplier(id: string): Promise<void> {
     try {
-      await fetch(`/api/v1/suppliers/${id}`, { method: 'DELETE' });
+      await authFetch(`/api/v1/suppliers/${id}`, { method: 'DELETE' });
     } catch {
       // offline fallback
     }
@@ -1686,7 +1704,7 @@ export const api = {
 
   async getSupplierLedger(supplierId: string): Promise<SupplierPayableLedgerItem[]> {
     try {
-      const res = await fetch(`/api/v1/suppliers/${supplierId}/ledger`);
+      const res = await authFetch(`/api/v1/suppliers/${supplierId}/ledger`);
       if (res.ok) {
         return await res.json();
       }
@@ -1701,7 +1719,7 @@ export const api = {
       const params = new URLSearchParams();
       if (_supplierId) params.append('supplier_id', _supplierId);
       if (_branchId) params.append('branch_id', _branchId);
-      const res = await fetch(`/api/v1/purchases?${params.toString()}`, {
+      const res = await authFetch(`/api/v1/purchases?${params.toString()}`, {
         headers: authHeaders()
       });
       if (res.ok) {
@@ -1718,7 +1736,7 @@ export const api = {
 
   async getPurchaseDetail(purchaseId: string): Promise<PurchaseRecord | null> {
     try {
-      const res = await fetch(`/api/v1/purchases/${purchaseId}`, {
+      const res = await authFetch(`/api/v1/purchases/${purchaseId}`, {
         headers: authHeaders()
       });
       if (res.ok) {
@@ -1740,7 +1758,7 @@ export const api = {
     const payStatus = pendingUsd <= 0.001 ? 'paid' : (paidUsd > 0 ? 'partial' : 'pending');
 
     try {
-      const res = await fetch('/api/v1/purchases', {
+      const res = await authFetch('/api/v1/purchases', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(purchaseData)
@@ -1827,7 +1845,7 @@ export const api = {
 
   async payPurchaseDebt(purchaseId: string, amount: number): Promise<PurchaseRecord> {
     try {
-      const res = await fetch(`/api/v1/purchases/${purchaseId}/pay`, {
+      const res = await authFetch(`/api/v1/purchases/${purchaseId}/pay`, {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ amount_usd: amount })
@@ -1881,7 +1899,7 @@ export const api = {
   // 5. Users & Approvals
   async getUsers(): Promise<User[]> {
     try {
-      const res = await fetch('/api/v1/users', {
+      const res = await authFetch('/api/v1/users', {
         headers: authHeaders()
       });
       if (res.ok) {
@@ -1897,7 +1915,7 @@ export const api = {
     try {
       const currentUserStr = localStorage.getItem('xion_user');
       const currentBizId = currentUserStr ? JSON.parse(currentUserStr).business_id : undefined;
-      const res = await fetch('/api/v1/users/approval', {
+      const res = await authFetch('/api/v1/users/approval', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ user_id: userId, status, business_id: currentBizId })
@@ -1920,7 +1938,7 @@ export const api = {
       const currentUserStr = localStorage.getItem('xion_user');
       const currentBizId = currentUserStr ? JSON.parse(currentUserStr).business_id : undefined;
       const payload = { business_id: currentBizId, ...data };
-      const res = await fetch(`/api/v1/users/${userId}`, {
+      const res = await authFetch(`/api/v1/users/${userId}`, {
         method: 'PUT',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload)
@@ -1943,7 +1961,7 @@ export const api = {
   },
 
   async revokeUserAccess(userId: string): Promise<any> {
-    const res = await fetch(`/api/v1/users/${userId}`, {
+    const res = await authFetch(`/api/v1/users/${userId}`, {
       method: 'DELETE',
       headers: authHeaders({ 'Content-Type': 'application/json' })
     });
@@ -1957,7 +1975,7 @@ export const api = {
   // 6. Audit & Cash Sessions
   async getAuditLogs(): Promise<AuditLogItem[]> {
     try {
-      const res = await fetch('/api/v1/audit/logs');
+      const res = await authFetch('/api/v1/audit/logs');
       if (res.ok) {
         return await res.json();
       }
@@ -1969,7 +1987,7 @@ export const api = {
 
   async getCashSessions(): Promise<CashSessionSyncItem[]> {
     try {
-      const res = await fetch('/api/v1/audit/cash-sessions');
+      const res = await authFetch('/api/v1/audit/cash-sessions');
       if (res.ok) {
         return await res.json();
       }
@@ -1992,7 +2010,7 @@ export const api = {
   // 8. Notifications
   async getNotifications(): Promise<NotificationItem[]> {
     try {
-      const res = await fetch('/api/v1/notifications');
+      const res = await authFetch('/api/v1/notifications');
       if (res.ok) {
         return await res.json();
       }
@@ -2005,7 +2023,7 @@ export const api = {
   // 9. Billing & Xion-Pay
   async getAccountStatus(): Promise<AccountStatus> {
     try {
-      const res = await fetch('/api/v1/billing/account-status', {
+      const res = await authFetch('/api/v1/billing/account-status', {
         headers: authHeaders()
       });
       if (res.ok) {
@@ -2034,7 +2052,7 @@ export const api = {
 
   async toggleXionPayStatus(targetStatus?: string): Promise<{ status: string; new_status: string; is_operational: boolean; is_active: boolean; message: string }> {
     const url = targetStatus ? `/api/v1/xion-pay/toggle-status?target_status=${targetStatus}` : '/api/v1/xion-pay/toggle-status';
-    const res = await fetch(url, { method: 'POST' });
+    const res = await authFetch(url, { method: 'POST' });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error(err.detail || 'Error al cambiar estado en Xion-Pay');
@@ -2053,7 +2071,7 @@ export const api = {
   async getPaymentMethods(activeOnly: boolean = false): Promise<PaymentMethod[]> {
     try {
       const url = activeOnly ? '/api/v1/payment-methods?active=true' : '/api/v1/payment-methods';
-      const res = await fetch(url);
+      const res = await authFetch(url);
       if (res.ok) {
         const data = await res.json();
         mockPaymentMethods = data;
@@ -2070,7 +2088,7 @@ export const api = {
 
   async createPaymentMethod(data: CreatePaymentMethodDTO): Promise<PaymentMethod> {
     try {
-      const res = await fetch('/api/v1/payment-methods', {
+      const res = await authFetch('/api/v1/payment-methods', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -2097,7 +2115,7 @@ export const api = {
 
   async updatePaymentMethod(id: number, data: UpdatePaymentMethodDTO): Promise<PaymentMethod> {
     try {
-      const res = await fetch(`/api/v1/payment-methods/${id}`, {
+      const res = await authFetch(`/api/v1/payment-methods/${id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -2125,7 +2143,7 @@ export const api = {
 
   async deletePaymentMethod(id: number): Promise<void> {
     try {
-      const res = await fetch(`/api/v1/payment-methods/${id}`, {
+      const res = await authFetch(`/api/v1/payment-methods/${id}`, {
         method: 'DELETE'
       });
       if (res.ok) {
@@ -2145,7 +2163,7 @@ export const api = {
       const url = oldImageId 
         ? `/api/v1/payment-methods/image?old_image_id=${encodeURIComponent(oldImageId)}`
         : `/api/v1/payment-methods/image`;
-      const res = await fetch(url, {
+      const res = await authFetch(url, {
         method: 'POST',
         body: formData
       });
@@ -2165,7 +2183,7 @@ export const api = {
       ? `?old_image_url=${encodeURIComponent(oldImageUrl)}`
       : '';
     const url = `/api/v1/inventory/products/image${params}`;
-    const res = await fetch(url, {
+    const res = await authFetch(url, {
       method: 'POST',
       headers: authHeaders(),
       body: formData
@@ -2184,7 +2202,7 @@ export const api = {
       const url = oldReceiptUrl 
         ? `/api/v1/payment-reports/receipt?old_receipt_url=${encodeURIComponent(oldReceiptUrl)}`
         : `/api/v1/payment-reports/receipt`;
-      const res = await fetch(url, {
+      const res = await authFetch(url, {
         method: 'POST',
         body: formData
       });
@@ -2234,7 +2252,7 @@ export const api = {
       if (filters?.subscription_only) params.append('subscription_only', 'true');
 
       const qs = params.toString() ? `?${params.toString()}` : '';
-      const res = await fetch(`/api/v1/payment-reports${qs}`);
+      const res = await authFetch(`/api/v1/payment-reports${qs}`);
       if (res.ok) {
         const data = await res.json();
         mockPaymentReports = data;
@@ -2269,7 +2287,7 @@ export const api = {
 
   async createPaymentReport(data: CreatePaymentReportDTO): Promise<PaymentReportItem> {
     try {
-      const res = await fetch('/api/v1/payment-reports', {
+      const res = await authFetch('/api/v1/payment-reports', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(data)
@@ -2334,7 +2352,7 @@ export const api = {
 
   async verifyPaymentReport(reportId: string, notes?: string): Promise<PaymentReportItem> {
     try {
-      const res = await fetch(`/api/v1/payment-reports/${reportId}/verify`, {
+      const res = await authFetch(`/api/v1/payment-reports/${reportId}/verify`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ verified_by: 'Administrador General', notes })
@@ -2366,7 +2384,7 @@ export const api = {
 
   async rejectPaymentReport(reportId: string, rejectionReason: string, notes?: string): Promise<PaymentReportItem> {
     try {
-      const res = await fetch(`/api/v1/payment-reports/${reportId}/reject`, {
+      const res = await authFetch(`/api/v1/payment-reports/${reportId}/reject`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ rejection_reason: rejectionReason, rejected_by: 'Administrador General', notes })
@@ -2398,7 +2416,7 @@ export const api = {
 
   async getVenezuelanBanks(): Promise<BankItem[]> {
     try {
-      const res = await fetch('/api/v1/payment-reports/banks');
+      const res = await authFetch('/api/v1/payment-reports/banks');
       if (res.ok) {
         return await res.json();
       }
@@ -2410,7 +2428,7 @@ export const api = {
 
   async getCompanyDestinationAccounts(): Promise<CompanyDestinationAccount[]> {
     try {
-      const res = await fetch('/api/v1/xion-pay/destination-accounts');
+      const res = await authFetch('/api/v1/xion-pay/destination-accounts');
       if (res.ok) {
         return await res.json();
       }
@@ -2423,7 +2441,7 @@ export const api = {
   // 13. Xion-Pay Billing & External Integration Module
   async getXionPayConfig(): Promise<XionPayConfig> {
     try {
-      const res = await fetch('/api/v1/xion-pay/config');
+      const res = await authFetch('/api/v1/xion-pay/config');
       if (res.ok) {
         const data = await res.json();
         mockXionPayConfig = data;
@@ -2437,7 +2455,7 @@ export const api = {
 
   async getXionPayPlans(): Promise<XionPayPlan[]> {
     try {
-      const res = await fetch('/api/v1/xion-pay/plans');
+      const res = await authFetch('/api/v1/xion-pay/plans');
       if (res.ok) {
         const data = await res.json();
         mockXionPayPlans = data;
@@ -2451,7 +2469,7 @@ export const api = {
 
   async syncXionPay(payload: XionPaySyncPayload): Promise<XionPaySyncResponse> {
     try {
-      const res = await fetch('/api/v1/xion-pay/sync', {
+      const res = await authFetch('/api/v1/xion-pay/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -2500,7 +2518,7 @@ export const api = {
       if (search) params.append('search', search);
       if (status) params.append('status', status);
       const url = `/api/v1/clients${params.toString() ? '?' + params.toString() : ''}`;
-      const res = await fetch(url, { headers: authHeaders() });
+      const res = await authFetch(url, { headers: authHeaders() });
       if (res.ok) {
         const data = await res.json();
         mockClients = data;
@@ -2522,7 +2540,7 @@ export const api = {
 
   async getClient(id: string): Promise<Client | null> {
     try {
-      const res = await fetch(`/api/v1/clients/${id}`, { headers: authHeaders() });
+      const res = await authFetch(`/api/v1/clients/${id}`, { headers: authHeaders() });
       if (res.ok) {
         return await res.json();
       }
@@ -2545,7 +2563,7 @@ export const api = {
       is_active: data.is_active ?? true
     };
     try {
-      const res = await fetch('/api/v1/clients', {
+      const res = await authFetch('/api/v1/clients', {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload)
@@ -2584,7 +2602,7 @@ export const api = {
 
   async updateClient(id: string, data: Partial<Client>): Promise<Client> {
     try {
-      const res = await fetch(`/api/v1/clients/${id}`, {
+      const res = await authFetch(`/api/v1/clients/${id}`, {
         method: 'PUT',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(data)
@@ -2608,7 +2626,7 @@ export const api = {
 
   async deleteClient(id: string): Promise<void> {
     try {
-      await fetch(`/api/v1/clients/${id}`, {
+      await authFetch(`/api/v1/clients/${id}`, {
         method: 'DELETE',
         headers: authHeaders()
       });
@@ -2620,7 +2638,7 @@ export const api = {
 
   async getClientLedger(clientId: string): Promise<ClientReceivableLedgerItem[]> {
     try {
-      const res = await fetch(`/api/v1/clients/${clientId}/ledger`, { headers: authHeaders() });
+      const res = await authFetch(`/api/v1/clients/${clientId}/ledger`, { headers: authHeaders() });
       if (res.ok) {
         return await res.json();
       }
@@ -2635,7 +2653,7 @@ export const api = {
     data: { amount_usd: number; exchange_rate?: number; payment_method?: string; reference?: string; notes?: string }
   ): Promise<{ status: string; message: string; transaction: ClientReceivableLedgerItem; current_debt_usd: number }> {
     try {
-      const res = await fetch(`/api/v1/clients/${clientId}/payments`, {
+      const res = await authFetch(`/api/v1/clients/${clientId}/payments`, {
         method: 'POST',
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(data)
@@ -2683,7 +2701,7 @@ export const api = {
 
   async getMaxClientCreditLimit(): Promise<number> {
     try {
-      const res = await fetch('/api/v1/clients/config/credit-limit', { headers: authHeaders() });
+      const res = await authFetch('/api/v1/clients/config/credit-limit', { headers: authHeaders() });
       if (res.ok) {
         const d = await res.json();
         return Number(d.max_client_credit_limit_usd || 1000.0);
@@ -2704,7 +2722,7 @@ export const api = {
       if (search) params.append('search', search);
       if (status && status !== 'ALL') params.append('status', status.toLowerCase());
       if (branchId) params.append('branch_id', branchId);
-      const res = await fetch(`/api/v1/sales?${params.toString()}`, { headers: authHeaders() });
+      const res = await authFetch(`/api/v1/sales?${params.toString()}`, { headers: authHeaders() });
       if (res.ok) {
         return await res.json();
       }
@@ -2715,7 +2733,7 @@ export const api = {
   },
 
   async getSaleDetail(saleId: string): Promise<Sale> {
-    const res = await fetch(`/api/v1/sales/${saleId}`, { headers: authHeaders() });
+    const res = await authFetch(`/api/v1/sales/${saleId}`, { headers: authHeaders() });
     if (!res.ok) {
       throw new Error('Error al cargar detalle de la venta');
     }
@@ -2723,7 +2741,7 @@ export const api = {
   },
 
   async getSaleTicket(saleId: string): Promise<any> {
-    const res = await fetch(`/api/v1/sales/${saleId}/ticket`, { headers: authHeaders() });
+    const res = await authFetch(`/api/v1/sales/${saleId}/ticket`, { headers: authHeaders() });
     if (!res.ok) {
       throw new Error('Error al generar ticket de venta');
     }
@@ -2731,7 +2749,7 @@ export const api = {
   },
 
   async createSale(payload: any): Promise<any> {
-    const res = await fetch('/api/v1/sales', {
+    const res = await authFetch('/api/v1/sales', {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload)
@@ -2744,7 +2762,7 @@ export const api = {
   },
 
   async refundSale(saleId: string, payload: { reason: string; supervisor_id?: string; restock_items?: boolean }): Promise<any> {
-    const res = await fetch(`/api/v1/sales/${saleId}/refund`, {
+    const res = await authFetch(`/api/v1/sales/${saleId}/refund`, {
       method: 'POST',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload)
@@ -2758,7 +2776,7 @@ export const api = {
 
   async getDeliveryNotes(): Promise<DeliveryNote[]> {
     try {
-      const res = await fetch('/api/v1/delivery-notes', { headers: authHeaders() });
+      const res = await authFetch('/api/v1/delivery-notes', { headers: authHeaders() });
       if (res.ok) {
         return await res.json();
       }
@@ -2769,7 +2787,7 @@ export const api = {
   },
 
   async voidDeliveryNote(id: string): Promise<any> {
-    const res = await fetch(`/api/v1/delivery-notes/${id}/void`, {
+    const res = await authFetch(`/api/v1/delivery-notes/${id}/void`, {
       method: 'POST',
       headers: authHeaders()
     });
@@ -2783,7 +2801,7 @@ export const api = {
   // --- CATÁLOGO WEB PÚBLICO (ADMINISTRACIÓN PRIVADA) ---
   async getCatalogConfig(branchId?: string): Promise<CatalogConfig> {
     const qs = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : '';
-    const res = await fetch(`/api/v1/catalog/config${qs}`, {
+    const res = await authFetch(`/api/v1/catalog/config${qs}`, {
       headers: authHeaders()
     });
     if (!res.ok) {
@@ -2804,7 +2822,7 @@ export const api = {
     hide_out_of_stock: boolean;
     min_stock_threshold: number;
   }): Promise<CatalogConfig> {
-    const res = await fetch('/api/v1/catalog/config', {
+    const res = await authFetch('/api/v1/catalog/config', {
       method: 'PUT',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload)
@@ -2823,7 +2841,7 @@ export const api = {
     productIds: string[],
     showInCatalog: boolean
   ): Promise<{ status: string; updated_count: number; show_in_catalog: boolean }> {
-    const res = await fetch('/api/v1/catalog/products/visibility', {
+    const res = await authFetch('/api/v1/catalog/products/visibility', {
       method: 'PATCH',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
@@ -2842,7 +2860,7 @@ export const api = {
     categoryId: string,
     showInCatalog: boolean
   ): Promise<{ id: string; name: string; show_in_catalog: boolean }> {
-    const res = await fetch(`/api/v1/catalog/categories/${encodeURIComponent(categoryId)}/visibility`, {
+    const res = await authFetch(`/api/v1/catalog/categories/${encodeURIComponent(categoryId)}/visibility`, {
       method: 'PATCH',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ show_in_catalog: showInCatalog })
