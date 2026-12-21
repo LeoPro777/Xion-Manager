@@ -16,7 +16,6 @@ import {
   SlidersHorizontal,
   Printer,
   X,
-  Package,
   RefreshCw,
 } from 'lucide-react';
 import { api, resolveImageUrl } from '../services/api';
@@ -57,7 +56,7 @@ export const CatalogPage: React.FC = () => {
   const [pdfSelectedCategories, setPdfSelectedCategories] = useState<string[]>([]);
   const [pdfIncludePhotos, setPdfIncludePhotos] = useState(true);
   const [pdfCurrencyMode, setPdfCurrencyMode] = useState<PriceDisplayMode>('BOTH');
-  const [pdfGeneratedAt, setPdfGeneratedAt] = useState<string>('');
+  const [isPreparingPdf, setIsPreparingPdf] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -242,15 +241,284 @@ export const CatalogPage: React.FC = () => {
     setShowPdfModal(true);
   };
 
-  const handleTriggerPrintPdf = () => {
-    const nowLabel = new Date().toLocaleString('es-VE', {
-      dateStyle: 'medium',
-      timeStyle: 'short',
-    });
-    setPdfGeneratedAt(nowLabel);
-    setTimeout(() => {
-      window.print();
-    }, 120);
+  const escapeHtml = (str: string) =>
+    String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const handleTriggerPrintPdf = async () => {
+    setIsPreparingPdf(true);
+    try {
+      const nowLabel = new Date().toLocaleString('es-VE', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+
+      const formatPriceHtml = (item: ProductInventory) => {
+        const usd = Number(item.sale_price || 0);
+        const bs = exchangeRate > 0 ? usd * exchangeRate : 0;
+        if (pdfCurrencyMode === 'HIDDEN') {
+          return `<span class="price-muted">Consultar</span>`;
+        }
+        if (pdfCurrencyMode === 'USD_ONLY') {
+          return `<span class="price-main">$${usd.toFixed(2)}</span>`;
+        }
+        if (pdfCurrencyMode === 'VES_ONLY') {
+          return bs > 0
+            ? `<span class="price-main">${bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs</span>`
+            : `<span class="price-muted">Consultar</span>`;
+        }
+        return `<span class="price-main">$${usd.toFixed(2)}</span>${
+          bs > 0
+            ? `<span class="price-sub">${bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs</span>`
+            : ''
+        }`;
+      };
+
+      const sectionsHtml = pdfGroupedProducts
+        .map(([catName, catItems]) => {
+          if (pdfIncludePhotos) {
+            const cardsHtml = catItems
+              .map((item) => {
+                const rawImg = resolveImageUrl(item.image_url, 'thumb');
+                const imgHtml = rawImg
+                  ? `<img src="${escapeHtml(rawImg)}" alt="${escapeHtml(item.name)}" crossorigin="anonymous" />`
+                  : `<div class="placeholder">Sin foto</div>`;
+                const descHtml = item.description
+                  ? `<div class="card-desc">${escapeHtml(item.description)}</div>`
+                  : '';
+                return `
+                  <div class="card">
+                    <div class="thumb">${imgHtml}</div>
+                    <div class="card-body">
+                      <div class="card-title">${escapeHtml(item.name)}</div>
+                      ${descHtml}
+                      <div class="card-price">${formatPriceHtml(item)}</div>
+                    </div>
+                  </div>`;
+              })
+              .join('');
+            return `
+              <section class="category-section">
+                <h2 class="category-title">${escapeHtml(catName)} <span>(${catItems.length})</span></h2>
+                <div class="cards-grid">${cardsHtml}</div>
+              </section>`;
+          }
+
+          const rowsHtml = catItems
+            .map(
+              (item) => `
+              <tr>
+                <td class="col-name">${escapeHtml(item.name)}</td>
+                <td class="col-unit">${escapeHtml(item.unit_measure || 'UND')}</td>
+                <td class="col-price">${formatPriceHtml(item)}</td>
+              </tr>`
+            )
+            .join('');
+
+          return `
+            <section class="category-section">
+              <h2 class="category-title">${escapeHtml(catName)} <span>(${catItems.length})</span></h2>
+              <table class="compact-table">
+                <thead>
+                  <tr>
+                    <th>Producto</th>
+                    <th>Unidad</th>
+                    <th style="text-align:right;">Precio</th>
+                  </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+              </table>
+            </section>`;
+        })
+        .join('');
+
+      const html = `<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(displayName || 'Catálogo de Productos')}</title>
+  <style>
+    @page { size: letter portrait; margin: 12mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    body {
+      margin: 0;
+      padding: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      color: #0f172a;
+      background: #ffffff;
+    }
+    .doc-header {
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 12px;
+      margin-bottom: 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 16px;
+    }
+    .doc-title { margin: 0; font-size: 20px; font-weight: 800; color: #020617; }
+    .doc-desc { margin: 4px 0 0; font-size: 11px; color: #475569; }
+    .doc-wa { margin: 4px 0 0; font-size: 11px; font-weight: 700; color: #0f172a; }
+    .doc-meta { text-align: right; font-size: 10px; color: #475569; white-space: nowrap; }
+    .doc-meta strong { display: block; color: #0f172a; font-size: 11px; }
+    .category-section { margin-bottom: 18px; }
+    .category-title {
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #1e293b;
+      border-bottom: 1px solid #cbd5e1;
+      padding-bottom: 4px;
+      margin: 0 0 10px;
+      break-after: avoid;
+      page-break-after: avoid;
+    }
+    .category-title span { font-weight: 500; color: #64748b; }
+    .cards-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+    }
+    .card {
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: #ffffff;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .thumb {
+      width: 54px;
+      height: 54px;
+      border-radius: 6px;
+      background: #f1f5f9;
+      overflow: hidden;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+    .placeholder { font-size: 9px; color: #94a3b8; text-align: center; padding: 4px; }
+    .card-body { min-width: 0; flex: 1; }
+    .card-title { font-size: 11px; font-weight: 700; color: #0f172a; line-height: 1.25; }
+    .card-desc { font-size: 9px; color: #64748b; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .card-price { margin-top: 4px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px; }
+    .price-main { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 800; color: #020617; }
+    .price-sub { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 9px; color: #475569; }
+    .price-muted { font-size: 10px; font-weight: 600; color: #475569; }
+    .compact-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    .compact-table th {
+      text-align: left;
+      padding: 5px 6px;
+      border-bottom: 1px solid #cbd5e1;
+      color: #475569;
+      font-size: 10px;
+      text-transform: uppercase;
+    }
+    .compact-table tr { break-inside: avoid; page-break-inside: avoid; }
+    .compact-table td { padding: 5px 6px; border-bottom: 1px solid #e2e8f0; }
+    .col-name { font-weight: 600; color: #0f172a; }
+    .col-unit { color: #64748b; width: 70px; }
+    .col-price { text-align: right; white-space: nowrap; }
+    .doc-footer {
+      margin-top: 24px;
+      padding-top: 8px;
+      border-top: 1px solid #cbd5e1;
+      font-size: 9px;
+      color: #64748b;
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+    }
+  </style>
+</head>
+<body>
+  <header class="doc-header">
+    <div>
+      <h1 class="doc-title">${escapeHtml(displayName || 'Catálogo de Productos')}</h1>
+      ${description ? `<p class="doc-desc">${escapeHtml(description)}</p>` : ''}
+      ${whatsappNumber ? `<p class="doc-wa">WhatsApp: +${escapeHtml(whatsappNumber)}</p>` : ''}
+    </div>
+    <div class="doc-meta">
+      <strong>Fecha de emisión</strong>
+      <div>${escapeHtml(nowLabel)}</div>
+      ${
+        exchangeRate > 0 && (pdfCurrencyMode === 'BOTH' || pdfCurrencyMode === 'VES_ONLY')
+          ? `<div>Tasa ref.: ${exchangeRate.toFixed(2)} Bs/$</div>`
+          : ''
+      }
+    </div>
+  </header>
+  <main>${sectionsHtml || '<p style="font-size:12px;color:#64748b;">No hay productos disponibles para exportar.</p>'}</main>
+  <footer class="doc-footer">
+    <span>Precios sujetos a cambio sin previo aviso.</span>
+    <span>${escapeHtml(livePublicUrl)}</span>
+  </footer>
+</body>
+</html>`;
+
+      // Render into a clean isolated iframe so DashboardLayout overflow/h-screen never clips pages,
+      // and wait for ALL product images to finish loading before invoking print().
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      iframe.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(iframe);
+
+      const doc = iframe.contentWindow?.document;
+      if (!doc || !iframe.contentWindow) {
+        document.body.removeChild(iframe);
+        setIsPreparingPdf(false);
+        return;
+      }
+
+      doc.open();
+      doc.write(html);
+      doc.close();
+
+      // Wait for all images inside the print iframe (with a 6s safety cap)
+      const imgs = Array.from(doc.querySelectorAll('img'));
+      if (imgs.length > 0) {
+        await Promise.race([
+          Promise.all(
+            imgs.map(
+              (img) =>
+                img.complete
+                  ? Promise.resolve()
+                  : new Promise<void>((resolve) => {
+                      img.addEventListener('load', () => resolve(), { once: true });
+                      img.addEventListener('error', () => resolve(), { once: true });
+                    })
+            )
+          ),
+          new Promise<void>((resolve) => setTimeout(resolve, 6000)),
+        ]);
+      }
+
+      iframe.contentWindow.focus();
+      iframe.contentWindow.print();
+
+      setTimeout(() => {
+        if (document.body.contains(iframe)) {
+          document.body.removeChild(iframe);
+        }
+      }, 1500);
+    } finally {
+      setIsPreparingPdf(false);
+    }
   };
 
   const togglePdfCategory = (cat: string) => {
@@ -777,131 +1045,17 @@ export const CatalogPage: React.FC = () => {
               </button>
               <button
                 type="button"
+                disabled={isPreparingPdf}
                 onClick={handleTriggerPrintPdf}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 disabled:opacity-50 text-white text-xs font-semibold"
               >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Imprimir / Guardar PDF</span>
+                {isPreparingPdf ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Printer className="w-3.5 h-3.5" />}
+                <span>{isPreparingPdf ? 'Preparando PDF...' : 'Imprimir / Guardar PDF'}</span>
               </button>
             </div>
           </div>
         </div>
       )}
-
-      {/* DEDICATED PRINTABLE PDF VIEW (@media print only) */}
-      <div className="xion-catalog-print-area hidden print:block bg-white text-slate-900 p-6">
-        <div className="border-b-2 border-slate-900 pb-4 mb-6 flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-950">{displayName || 'Catálogo de Productos'}</h1>
-            {description && <p className="text-xs text-slate-600 mt-1">{description}</p>}
-            {whatsappNumber && (
-              <p className="text-xs font-semibold text-slate-800 mt-1">
-                WhatsApp: +{whatsappNumber}
-              </p>
-            )}
-          </div>
-          <div className="text-right text-xs text-slate-600">
-            <div className="font-semibold text-slate-900">Fecha de emisión</div>
-            <div>{pdfGeneratedAt || new Date().toLocaleString('es-VE')}</div>
-            {exchangeRate > 0 && (pdfCurrencyMode === 'BOTH' || pdfCurrencyMode === 'VES_ONLY') && (
-              <div className="mt-0.5 font-mono">Tasa ref.: {exchangeRate.toFixed(2)} Bs/$</div>
-            )}
-          </div>
-        </div>
-
-        <div className="space-y-6">
-          {pdfGroupedProducts.map(([catName, catItems]) => (
-            <section key={catName} className="space-y-3">
-              <h2 className="text-sm font-bold uppercase tracking-wider text-slate-800 border-b border-slate-300 pb-1">
-                {catName} ({catItems.length})
-              </h2>
-
-              {pdfIncludePhotos ? (
-                <div className="grid grid-cols-3 gap-3">
-                  {catItems.map((item) => {
-                    const imgUrl = resolveImageUrl(item.image_url, 'thumb');
-                    const usd = Number(item.sale_price || 0);
-                    const bs = exchangeRate > 0 ? usd * exchangeRate : 0;
-                    return (
-                      <div
-                        key={item.id}
-                        className="border border-slate-200 rounded-lg p-2.5 flex gap-2.5 items-center"
-                        style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
-                      >
-                        <div className="w-14 h-14 rounded bg-slate-100 flex items-center justify-center overflow-hidden shrink-0">
-                          {imgUrl ? (
-                            <img src={imgUrl} alt={item.name} className="w-full h-full object-cover" />
-                          ) : (
-                            <Package className="w-5 h-5 text-slate-400" />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-bold text-slate-900 leading-tight">{item.name}</div>
-                          {item.description && (
-                            <div className="text-[10px] text-slate-500 truncate mt-0.5">{item.description}</div>
-                          )}
-                          <div className="mt-1 font-mono text-xs font-bold text-slate-950">
-                            {pdfCurrencyMode === 'HIDDEN' && <span className="text-slate-600 font-sans">Consultar</span>}
-                            {(pdfCurrencyMode === 'USD_ONLY' || pdfCurrencyMode === 'BOTH') && (
-                              <span>${usd.toFixed(2)}</span>
-                            )}
-                            {pdfCurrencyMode === 'BOTH' && bs > 0 && (
-                              <span className="text-[10px] font-normal text-slate-600 ml-1.5">
-                                ({bs.toFixed(2)} Bs)
-                              </span>
-                            )}
-                            {pdfCurrencyMode === 'VES_ONLY' && (
-                              <span>{bs > 0 ? `${bs.toFixed(2)} Bs` : 'Consultar'}</span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              ) : (
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-300 text-slate-600">
-                      <th className="py-1.5 pr-3">Producto</th>
-                      <th className="py-1.5 pr-3">Unidad</th>
-                      <th className="py-1.5 text-right">Precio</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {catItems.map((item) => {
-                      const usd = Number(item.sale_price || 0);
-                      const bs = exchangeRate > 0 ? usd * exchangeRate : 0;
-                      return (
-                        <tr
-                          key={item.id}
-                          className="border-b border-slate-200"
-                          style={{ breakInside: 'avoid', pageBreakInside: 'avoid' }}
-                        >
-                          <td className="py-1.5 pr-3 font-medium text-slate-900">{item.name}</td>
-                          <td className="py-1.5 pr-3 text-slate-600">{item.unit_measure || 'UND'}</td>
-                          <td className="py-1.5 text-right font-mono font-semibold text-slate-950">
-                            {pdfCurrencyMode === 'HIDDEN' && 'Consultar'}
-                            {pdfCurrencyMode === 'USD_ONLY' && `$${usd.toFixed(2)}`}
-                            {pdfCurrencyMode === 'VES_ONLY' && (bs > 0 ? `${bs.toFixed(2)} Bs` : 'Consultar')}
-                            {pdfCurrencyMode === 'BOTH' &&
-                              `$${usd.toFixed(2)}${bs > 0 ? ` · ${bs.toFixed(2)} Bs` : ''}`}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              )}
-            </section>
-          ))}
-        </div>
-
-        <footer className="mt-8 pt-3 border-t border-slate-300 text-[10px] text-slate-500 flex items-center justify-between">
-          <span>Precios sujetos a cambio sin previo aviso.</span>
-          <span>{livePublicUrl}</span>
-        </footer>
-      </div>
     </>
   );
 };
