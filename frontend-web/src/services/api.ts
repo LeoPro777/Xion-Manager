@@ -1441,13 +1441,9 @@ export const api = {
     items: Record<string, any>[],
     branchId?: string
   ): Promise<{ status: string; imported_count: number; kardex_entries_created: number; product_ids: string[] }> {
-    const token = localStorage.getItem('xion_auth_token');
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) headers['Authorization'] = `Bearer ${token}`;
-
     const res = await fetch('/api/v1/inventory/products/bulk-import', {
       method: 'POST',
-      headers,
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         branch_id: branchId && branchId !== 'all' ? branchId : undefined,
         items
@@ -2810,7 +2806,7 @@ export const api = {
   }): Promise<CatalogConfig> {
     const res = await fetch('/api/v1/catalog/config', {
       method: 'PUT',
-      headers: authHeaders(),
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify(payload)
     });
     if (!res.ok) {
@@ -2829,7 +2825,7 @@ export const api = {
   ): Promise<{ status: string; updated_count: number; show_in_catalog: boolean }> {
     const res = await fetch('/api/v1/catalog/products/visibility', {
       method: 'PATCH',
-      headers: authHeaders(),
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({
         product_ids: productIds,
         show_in_catalog: showInCatalog
@@ -2848,7 +2844,7 @@ export const api = {
   ): Promise<{ id: string; name: string; show_in_catalog: boolean }> {
     const res = await fetch(`/api/v1/catalog/categories/${encodeURIComponent(categoryId)}/visibility`, {
       method: 'PATCH',
-      headers: authHeaders(),
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ show_in_catalog: showInCatalog })
     });
     if (!res.ok) {
