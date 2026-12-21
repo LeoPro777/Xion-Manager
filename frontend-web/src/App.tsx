@@ -15,6 +15,8 @@ import { PaymentReportsPage } from './pages/PaymentReportsPage';
 import { PreferencesPage } from './pages/PreferencesPage';
 import { ClientsPage } from './pages/ClientsPage';
 import { SalesPage } from './pages/SalesPage';
+import { CatalogPage } from './pages/CatalogPage';
+import { PublicCatalogPage } from './pages/PublicCatalogPage';
 import { OnboardingWizardModal } from './components/OnboardingWizardModal';
 import { AppLoadingScreen } from './components/AppLoadingScreen';
 import { PendingPairingScreen } from './components/PendingPairingScreen';
@@ -22,6 +24,17 @@ import { User } from './types';
 import { api, applySystemPreferences } from './services/api';
 
 export const App: React.FC = () => {
+  // Ruta pública completamente aislada (/catalogo/:slug) fuera de DashboardLayout y sin verificación de sesión
+  const publicCatalogSlug = (() => {
+    if (typeof window === 'undefined') return null;
+    const match = window.location.pathname.match(/^\/catalogo\/([^/]+)\/?$/i);
+    return match ? decodeURIComponent(match[1]) : null;
+  })();
+
+  if (publicCatalogSlug) {
+    return <PublicCatalogPage slug={publicCatalogSlug} />;
+  }
+
   const [isPreloading, setIsPreloading] = useState<boolean>(false);
   const [preloadPercent, setPreloadPercent] = useState<number>(0);
   const [preloadStatus, setPreloadStatus] = useState<string>('Inicializando plataforma...');
@@ -161,6 +174,8 @@ export const App: React.FC = () => {
         return <BranchesPage />;
       case 'inventory':
         return <InventoryPage />;
+      case 'catalog':
+        return <CatalogPage />;
       case 'purchases':
         return <PurchasesPage />;
       case 'payment-methods':

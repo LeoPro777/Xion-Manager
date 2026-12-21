@@ -281,6 +281,7 @@ class ProductCreate(BaseModel):
     current_stock: Optional[float] = Field(0.0, ge=0)
     min_stock_alert: Optional[float] = Field(5.0, ge=0)
     image_url: Optional[str] = None
+    show_in_catalog: Optional[bool] = True
     combo_items: Optional[List[ComboItemSchema]] = []
     branch_id: Optional[str] = None
 
@@ -344,6 +345,7 @@ class ProductUpdate(BaseModel):
     current_stock: Optional[float] = Field(None, ge=0)
     min_stock_alert: Optional[float] = Field(None, ge=0)
     image_url: Optional[str] = None
+    show_in_catalog: Optional[bool] = None
     combo_items: Optional[List[ComboItemSchema]] = None
     branch_id: Optional[str] = None
 
@@ -976,6 +978,70 @@ class SaleResponse(BaseModel):
     updated_at: Optional[str] = None
 
     model_config = ConfigDict(extra="ignore")
+
+
+# ========================================================
+# CATÁLOGO WEB PÚBLICO (CONFIGURACIÓN Y VISIBILIDAD)
+# ========================================================
+
+RESERVED_CATALOG_SLUGS = {
+    "admin", "login", "api", "dashboard", "settings",
+    "catalogo", "catalog", "public", "static", "docs",
+    "redoc", "health", "webhooks", "auth", "register",
+}
+
+ALLOWED_PRICE_DISPLAY_MODES = {"USD_ONLY", "VES_ONLY", "BOTH", "HIDDEN"}
+
+
+class CatalogConfigUpsert(BaseModel):
+    branch_id: Optional[str] = None
+    slug: str = Field(..., min_length=3, max_length=80)
+    is_active: bool = False
+    display_name: str = Field(..., min_length=2, max_length=150)
+    description: Optional[str] = Field(None, max_length=500)
+    whatsapp_number: Optional[str] = Field(None, max_length=30)
+    price_display_mode: str = Field("BOTH")
+    hide_out_of_stock: bool = False
+    min_stock_threshold: int = Field(0, ge=0, le=100000)
+
+    @field_validator("slug")
+    @classmethod
+    def validate_slug(cls, v: str) -> str:
+        cleaned = (v or "").strip().lower()
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", cleaned):
+            raise ValueError("El slug solo puede contener letras minúsculas, números y guiones (sin espacios ni símbolos).")
+        if cleaned in RESERVED_CATALOG_SLUGS:
+            raise ValueError(f"El slug '{cleaned}' está reservado por el sistema. Elige otro identificador.")
+        return cleaned
+
+    @field_validator("whatsapp_number")
+    @classmethod
+    def sanitize_whatsapp(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        digits = re.sub(r"\D+", "", str(v))
+        if not digits:
+            return None
+        if len(digits) < 7 or len(digits) > 15:
+            raise ValueError("El número de WhatsApp debe tener formato internacional de 7 a 15 dígitos (ej. 584141234567).")
+        return digits
+
+    @field_validator("price_display_mode")
+    @classmethod
+    def validate_price_mode(cls, v: str) -> str:
+        mode = (v or "BOTH").strip().upper()
+        if mode not in ALLOWED_PRICE_DISPLAY_MODES:
+            raise ValueError(f"Modo de precio inválido '{v}'. Permitidos: USD_ONLY, VES_ONLY, BOTH, HIDDEN.")
+        return mode
+
+
+class CatalogBulkVisibilityRequest(BaseModel):
+    product_ids: List[str] = Field(..., min_length=1)
+    show_in_catalog: bool
+
+
+class CatalogCategoryVisibilityRequest(BaseModel):
+    show_in_catalog: bool
 
 
 

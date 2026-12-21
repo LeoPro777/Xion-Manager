@@ -33,6 +33,8 @@ import {
   StockAdjustmentDTO,
   SupplierPayableLedgerItem,
   Client,
+  CatalogConfig,
+  PublicCatalogResponse,
   ClientReceivableLedgerItem,
   InventoryTransaction
 } from '../types';
@@ -2780,8 +2782,122 @@ export const api = {
       throw new Error(err.detail || 'Error al anular nota de entrega');
     }
     return await res.json();
+  },
+
+  // --- CATÁLOGO WEB PÚBLICO (ADMINISTRACIÓN PRIVADA) ---
+  async getCatalogConfig(branchId?: string): Promise<CatalogConfig> {
+    const qs = branchId ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+    const res = await fetch(`/api/v1/catalog/config${qs}`, {
+      headers: authHeaders()
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'No se pudo cargar la configuración del catálogo.');
+    }
+    return await res.json();
+  },
+
+  async saveCatalogConfig(payload: {
+    branch_id?: string | null;
+    slug: string;
+    is_active: boolean;
+    display_name: string;
+    description?: string;
+    whatsapp_number?: string;
+    price_display_mode: string;
+    hide_out_of_stock: boolean;
+    min_stock_threshold: number;
+  }): Promise<CatalogConfig> {
+    const res = await fetch('/api/v1/catalog/config', {
+      method: 'PUT',
+      headers: authHeaders(),
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      const msg = Array.isArray(err.detail)
+        ? err.detail.map((d: any) => d.msg || d.message).join(' · ')
+        : (err.detail || 'No se pudo guardar la configuración del catálogo.');
+      throw new Error(msg);
+    }
+    return await res.json();
+  },
+
+  async bulkUpdateCatalogVisibility(
+    productIds: string[],
+    showInCatalog: boolean
+  ): Promise<{ status: string; updated_count: number; show_in_catalog: boolean }> {
+    const res = await fetch('/api/v1/catalog/products/visibility', {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({
+        product_ids: productIds,
+        show_in_catalog: showInCatalog
+      })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'No se pudo actualizar la visibilidad en catálogo.');
+    }
+    return await res.json();
+  },
+
+  async updateCategoryCatalogVisibility(
+    categoryId: string,
+    showInCatalog: boolean
+  ): Promise<{ id: string; name: string; show_in_catalog: boolean }> {
+    const res = await fetch(`/api/v1/catalog/categories/${encodeURIComponent(categoryId)}/visibility`, {
+      method: 'PATCH',
+      headers: authHeaders(),
+      body: JSON.stringify({ show_in_catalog: showInCatalog })
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || 'No se pudo actualizar la visibilidad de la categoría.');
+    }
+    return await res.json();
   }
 };
+
+/**
+ * Cliente HTTP 100% aislado para la vista pública del catálogo (/catalogo/:slug).
+ * Jamás adjunta credenciales de sesión ni intenta refrescar tokens o redirigir al login.
+ */
+export async function fetchPublicCatalog(
+  slug: string,
+  params?: { q?: string; category?: string; page?: number; limit?: number; signal?: AbortSignal }
+): Promise<PublicCatalogResponse> {
+  const qs = new URLSearchParams();
+  if (params?.q && params.q.trim()) qs.set('q', params.q.trim());
+  if (params?.category && params.category !== 'ALL') qs.set('category', params.category);
+  if (params?.page) qs.set('page', String(params.page));
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+
+  const res = await fetch(`/api/v1/public/catalog/${encodeURIComponent(slug)}${queryStr}`, {
+    method: 'GET',
+    credentials: 'omit',
+    headers: { Accept: 'application/json' },
+    signal: params?.signal,
+  });
+
+  if (res.status === 404) {
+    const err = new Error('NOT_FOUND');
+    (err as any).status = 404;
+    throw err;
+  }
+  if (res.status === 429) {
+    const err = new Error('Demasiadas consultas en este momento. Espera unos segundos.');
+    (err as any).status = 429;
+    throw err;
+  }
+  if (!res.ok) {
+    const err = new Error('No se pudo cargar el catálogo en este momento.');
+    (err as any).status = res.status;
+    throw err;
+  }
+  return await res.json();
+}
 
 export interface SaleItem {
   id?: string;

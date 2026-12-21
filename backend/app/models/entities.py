@@ -216,6 +216,7 @@ class Category(Base):
     slug: Mapped[Optional[str]] = mapped_column(String(120), nullable=True, index=True)
     parent_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
     google_taxonomy_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    show_in_catalog: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     deleted_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
@@ -244,6 +245,7 @@ class Product(Base):
     cached_stock_quantity: Mapped[float] = mapped_column(Numeric(12, 4), nullable=False, default=0.0)
     min_stock_alert: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False, default=5.0)
     image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    show_in_catalog: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     is_synced: Mapped[bool] = mapped_column(Boolean, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -268,6 +270,24 @@ class BranchInventory(Base):
     current_stock: Mapped[float] = mapped_column(Numeric(12, 2), default=0.0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class CatalogConfig(Base):
+    __tablename__ = "catalog_configs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id: Mapped[Optional[str]] = mapped_column(ForeignKey("branches.id", ondelete="SET NULL"), nullable=True, index=True)
+    slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    display_name: Mapped[str] = mapped_column(String(150), nullable=False, default="")
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    whatsapp_number: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    price_display_mode: Mapped[str] = mapped_column(String(20), nullable=False, default="BOTH")  # USD_ONLY | VES_ONLY | BOTH | HIDDEN
+    hide_out_of_stock: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    min_stock_threshold: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 class Supplier(Base):
     __tablename__ = "suppliers"
@@ -623,6 +643,32 @@ class ReturnItem(Base):
     product_id: Mapped[str] = mapped_column(String(36), nullable=False)
     quantity: Mapped[float] = mapped_column(Numeric(12, 3), nullable=False)
     unit_price_usd: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+
+
+class HeldSale(Base):
+    __tablename__ = "held_sales"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    origin_register_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    origin_register_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    cashier_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    client_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    client_identifier: Mapped[str] = mapped_column(String(100), default="")
+    client_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    client_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    items_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    total_usd: Mapped[float] = mapped_column(Numeric(12, 2), default=0.0)
+    item_count: Mapped[float] = mapped_column(Numeric(12, 3), default=0.0)
+    status: Mapped[str] = mapped_column(String(20), default="OPEN", index=True)  # OPEN | CLAIMED | CANCELLED
+    claimed_by_register_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    claimed_by_register_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    claimed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
 
 
 

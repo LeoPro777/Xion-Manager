@@ -33,7 +33,8 @@ import {
   AlertTriangle,
   Lock,
   ShieldAlert,
-  ShoppingBag
+  ShoppingBag,
+  Globe
 } from 'lucide-react';
 import { api, applySystemPreferences } from '../services/api';
 import { NotificationItem, Role, User } from '../types';
@@ -150,6 +151,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
         { id: 'sales', label: 'Ventas y Facturación', icon: ShoppingBag },
         { id: 'branches', label: 'Sucursales y Cajas', icon: Store },
         { id: 'inventory', label: 'Inventario y Traslados', icon: Package },
+        { id: 'catalog', label: 'Catálogo Web', icon: Globe },
       ],
     },
     {
@@ -185,6 +187,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
     sales: 'Ventas y Facturación',
     branches: 'Sucursales y Cajas',
     inventory: 'Inventario y Traslados',
+    catalog: 'Catálogo Web',
     purchases: 'Compras y Proveedores',
     'payment-methods': 'Métodos de Pago',
     'payment-reports': 'Reportes de Pago',

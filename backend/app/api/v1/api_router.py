@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, UploadFile, File, Form, status, Body, HTTPException, Query, Request, Header
+from fastapi import APIRouter, Depends, UploadFile, File, Form, status, Body, HTTPException, Query, Request, Header, Response
 from datetime import datetime, date, timedelta
 from typing import Optional, List, Dict, Any
 from collections import defaultdict
@@ -32,7 +32,8 @@ from app.schemas.schemas import (
     UserPreferenceUpdate, UserPreferenceResponse, UserSessionResponse, UserMeResponse,
     ClientCreate, ClientUpdate, ClientResponse, ClientReceivablePaymentCreate, ClientLedgerResponse,
     SaleCreate, SaleResponse, SaleItemCreate, SalePaymentCreate, SaleRefundRequest,
-    CashSessionOpen, CashSessionClose, CashSessionResponse
+    CashSessionOpen, CashSessionClose, CashSessionResponse,
+    CatalogConfigUpsert, CatalogBulkVisibilityRequest, CatalogCategoryVisibilityRequest
 )
 from app.services.image_service import (
     save_and_process_payment_method_image,
@@ -62,6 +63,7 @@ from app.models.entities import (
     CashRegisterPairing as CashRegisterPairingModel,
     Product as ProductModel,
     BranchInventory as BranchInventoryModel,
+    CatalogConfig as CatalogConfigModel,
     Category as CategoryModel,
     BusinessSubscription,
     Client as ClientModel,
@@ -80,7 +82,8 @@ from app.models.entities import (
     Purchase as PurchaseModel,
     PurchaseItem as PurchaseItemModel,
     SupplierPayablesLedger as SupplierPayablesLedgerModel,
-    InventoryShrinkage as InventoryShrinkageModel
+    InventoryShrinkage as InventoryShrinkageModel,
+    HeldSale as HeldSaleModel
 )
 from app.core.security import create_access_token, decode_access_token, verify_google_id_token, get_password_hash, verify_password
 
@@ -4033,6 +4036,7 @@ async def list_products(
                 "current_stock": float(effective_stock),
                 "min_stock_alert": float(p.min_stock_alert or 5.0),
                 "image_url": p.image_url,
+                "show_in_catalog": bool(getattr(p, "show_in_catalog", True) if getattr(p, "show_in_catalog", True) is not None else True),
                 "is_active": p.is_active,
                 "combo_items": c_items,
                 "branch_id": branch_id or "branch-1",
@@ -7961,6 +7965,251 @@ async def pos_sync_update_denominations(
     }
 
 
+# =============================================================================
+# VENTAS EN ESPERA COMPARTIDAS ENTRE CAJAS (HELD SALES CLOUD)
+# =============================================================================
+
+def _serialize_held_sale(hs: HeldSaleModel) -> Dict[str, Any]:
+    return {
+        "id": hs.id,
+        "business_id": hs.business_id,
+        "branch_id": hs.branch_id,
+        "origin_register_id": hs.origin_register_id,
+        "origin_register_name": hs.origin_register_name,
+        "cashier_name": hs.cashier_name,
+        "name": hs.name,
+        "client_id": hs.client_id,
+        "client_identifier": hs.client_identifier or "",
+        "client_name": hs.client_name,
+        "selected_client": hs.client_json,
+        "items": hs.items_json or [],
+        "total_usd": float(hs.total_usd or 0.0),
+        "item_count": float(hs.item_count or 0.0),
+        "status": hs.status,
+        "claimed_by_register_id": hs.claimed_by_register_id,
+        "claimed_by_register_name": hs.claimed_by_register_name,
+        "claimed_at": hs.claimed_at.isoformat() if hs.claimed_at else None,
+        "created_at": hs.created_at.isoformat() if hs.created_at else datetime.utcnow().isoformat(),
+        "updated_at": hs.updated_at.isoformat() if hs.updated_at else datetime.utcnow().isoformat(),
+    }
+
+
+async def _resolve_pos_tenant(
+    authorization: Optional[str],
+    x_device_token: Optional[str],
+    x_business_id: Optional[str],
+    db: AsyncSession,
+) -> tuple[str, Dict[str, Any]]:
+    token_str = x_device_token or authorization
+    claims: Dict[str, Any] = {}
+    if token_str:
+        clean_tok = token_str.replace("Bearer ", "").strip()
+        claims = decode_access_token(clean_tok) or {}
+
+    resolved_biz_id = x_business_id or claims.get("business_id")
+    if not resolved_biz_id:
+        b_res = await db.execute(select(BusinessModel.id).order_by(BusinessModel.created_at.asc()).limit(1))
+        resolved_biz_id = b_res.scalar_one_or_none() or "biz-25735853bd36"
+    return resolved_biz_id, claims
+
+
+@api_router.get("/pos/held-sales")
+async def pos_list_held_sales(
+    branch_id: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
+    x_device_token: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Lista las ventas en espera activas (OPEN) del negocio/sucursal para que cualquier caja pueda tomarlas."""
+    verify_system_operational()
+    resolved_biz_id, claims = await _resolve_pos_tenant(authorization, x_device_token, x_business_id, db)
+    effective_branch = branch_id or claims.get("branch_id")
+
+    stmt = select(HeldSaleModel).where(
+        HeldSaleModel.business_id == resolved_biz_id,
+        HeldSaleModel.status == "OPEN",
+    )
+    if effective_branch:
+        stmt = stmt.where(
+            or_(HeldSaleModel.branch_id == effective_branch, HeldSaleModel.branch_id.is_(None))
+        )
+    stmt = stmt.order_by(HeldSaleModel.created_at.desc())
+
+    rows = (await db.execute(stmt)).scalars().all()
+    return {
+        "status": "OK",
+        "business_id": resolved_biz_id,
+        "branch_id": effective_branch,
+        "server_timestamp": datetime.utcnow().isoformat(),
+        "held_sales": [_serialize_held_sale(r) for r in rows],
+    }
+
+
+@api_router.post("/pos/held-sales")
+async def pos_create_or_upsert_held_sale(
+    payload: Dict[str, Any] = Body(...),
+    authorization: Optional[str] = Header(None),
+    x_device_token: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Sube o actualiza de forma idempotente una venta en espera desde una caja POS."""
+    verify_system_operational()
+    resolved_biz_id, claims = await _resolve_pos_tenant(authorization, x_device_token, x_business_id, db)
+
+    items = payload.get("items") or payload.get("cart") or []
+    if not isinstance(items, list) or len(items) == 0:
+        raise HTTPException(status_code=422, detail="La venta en espera debe contener al menos un producto.")
+
+    hs_id = str(payload.get("id") or uuid.uuid4())
+    existing = (await db.execute(
+        select(HeldSaleModel).where(HeldSaleModel.id == hs_id, HeldSaleModel.business_id == resolved_biz_id)
+    )).scalar_one_or_none()
+
+    if existing and existing.status != "OPEN":
+        return {
+            "status": "ALREADY_PROCESSED",
+            "held_sale": _serialize_held_sale(existing),
+        }
+
+    total_usd = float(payload.get("total_usd") or 0.0)
+    item_count = float(payload.get("item_count") or 0.0)
+    if total_usd <= 0 and items:
+        total_usd = round(sum(float(i.get("price_usd", 0)) * float(i.get("cart_quantity", i.get("quantity", 1))) for i in items), 2)
+    if item_count <= 0 and items:
+        item_count = sum(float(i.get("cart_quantity", i.get("quantity", 1))) for i in items)
+
+    branch_id = payload.get("branch_id") or claims.get("branch_id")
+    now = datetime.utcnow()
+
+    if existing:
+        existing.name = str(payload.get("name") or existing.name)
+        existing.branch_id = branch_id or existing.branch_id
+        existing.origin_register_id = payload.get("origin_register_id") or existing.origin_register_id
+        existing.origin_register_name = payload.get("origin_register_name") or existing.origin_register_name
+        existing.cashier_name = payload.get("cashier_name") or existing.cashier_name
+        existing.client_id = payload.get("client_id")
+        existing.client_identifier = str(payload.get("client_identifier") or "")
+        existing.client_name = payload.get("client_name")
+        existing.client_json = payload.get("selected_client")
+        existing.items_json = items
+        existing.total_usd = total_usd
+        existing.item_count = item_count
+        existing.updated_at = now
+        hs = existing
+    else:
+        hs = HeldSaleModel(
+            id=hs_id,
+            business_id=resolved_biz_id,
+            branch_id=branch_id,
+            origin_register_id=payload.get("origin_register_id") or claims.get("cash_register_id"),
+            origin_register_name=payload.get("origin_register_name") or "Caja POS",
+            cashier_name=payload.get("cashier_name"),
+            name=str(payload.get("name") or "Ticket en Espera"),
+            client_id=payload.get("client_id"),
+            client_identifier=str(payload.get("client_identifier") or ""),
+            client_name=payload.get("client_name"),
+            client_json=payload.get("selected_client"),
+            items_json=items,
+            total_usd=total_usd,
+            item_count=item_count,
+            status="OPEN",
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(hs)
+
+    await db.commit()
+    await db.refresh(hs)
+    return {
+        "status": "CREATED",
+        "held_sale": _serialize_held_sale(hs),
+    }
+
+
+@api_router.post("/pos/held-sales/{held_sale_id}/claim")
+async def pos_claim_held_sale(
+    held_sale_id: str,
+    payload: Dict[str, Any] = Body(default={}),
+    authorization: Optional[str] = Header(None),
+    x_device_token: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Reclama atómicamente una venta en espera (OPEN -> CLAIMED) para evitar que dos cajas
+    tomen el mismo carrito simultáneamente. Retorna 409 si ya fue retomada o cancelada.
+    """
+    verify_system_operational()
+    resolved_biz_id, claims = await _resolve_pos_tenant(authorization, x_device_token, x_business_id, db)
+    claimer_id = payload.get("register_id") or claims.get("cash_register_id") or "pos"
+    claimer_name = payload.get("register_name") or "Otra Caja"
+    now = datetime.utcnow()
+
+    upd = (
+        update(HeldSaleModel)
+        .where(
+            HeldSaleModel.id == held_sale_id,
+            HeldSaleModel.business_id == resolved_biz_id,
+            HeldSaleModel.status == "OPEN",
+        )
+        .values(
+            status="CLAIMED",
+            claimed_by_register_id=claimer_id,
+            claimed_by_register_name=claimer_name,
+            claimed_at=now,
+            updated_at=now,
+        )
+    )
+    res = await db.execute(upd)
+    await db.commit()
+
+    hs = (await db.execute(
+        select(HeldSaleModel).where(HeldSaleModel.id == held_sale_id, HeldSaleModel.business_id == resolved_biz_id)
+    )).scalar_one_or_none()
+
+    if res.rowcount == 0:
+        if not hs:
+            raise HTTPException(status_code=404, detail="Venta en espera no encontrada en la nube.")
+        by_who = hs.claimed_by_register_name or "otra caja"
+        if hs.status == "CLAIMED":
+            raise HTTPException(status_code=409, detail=f"Esta venta en espera ya fue retomada por {by_who}.")
+        raise HTTPException(status_code=409, detail="Esta venta en espera ya fue descartada.")
+
+    return {
+        "status": "CLAIMED",
+        "held_sale": _serialize_held_sale(hs),
+    }
+
+
+@api_router.delete("/pos/held-sales/{held_sale_id}")
+async def pos_delete_held_sale(
+    held_sale_id: str,
+    authorization: Optional[str] = Header(None),
+    x_device_token: Optional[str] = Header(None),
+    x_business_id: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Descarta/cancela una venta en espera en la nube."""
+    verify_system_operational()
+    resolved_biz_id, _ = await _resolve_pos_tenant(authorization, x_device_token, x_business_id, db)
+
+    hs = (await db.execute(
+        select(HeldSaleModel).where(HeldSaleModel.id == held_sale_id, HeldSaleModel.business_id == resolved_biz_id)
+    )).scalar_one_or_none()
+
+    if not hs:
+        return {"status": "NOT_FOUND", "id": held_sale_id}
+
+    if hs.status == "OPEN":
+        hs.status = "CANCELLED"
+        hs.updated_at = datetime.utcnow()
+        await db.commit()
+
+    return {"status": "CANCELLED", "id": held_sale_id}
+
+
 @api_router.post("/pos/sync/payment-methods/push")
 async def pos_sync_push_payment_methods(
     payload: dict = Body(...),
@@ -10682,6 +10931,407 @@ async def list_cash_sessions_api(
     except Exception:
         pass
     return cash_sessions_db
+
+
+# ==============================================================================
+# CATÁLOGO WEB PÚBLICO (ENDPOINTS PRIVADOS DE ADMINISTRACIÓN + PÚBLICO SOLO LECTURA)
+# ==============================================================================
+
+_PUBLIC_CATALOG_RATE_BUCKETS: Dict[str, List[float]] = defaultdict(list)
+_PUBLIC_CATALOG_RATE_LIMIT = 60  # max requests per IP per window
+_PUBLIC_CATALOG_RATE_WINDOW = 60.0  # seconds
+
+
+def _check_public_catalog_rate_limit(request: Request) -> None:
+    forwarded = request.headers.get("x-forwarded-for")
+    client_ip = forwarded.split(",")[0].strip() if forwarded else (request.client.host if request.client else "unknown")
+    now = time.monotonic()
+    bucket = _PUBLIC_CATALOG_RATE_BUCKETS[client_ip]
+    cutoff = now - _PUBLIC_CATALOG_RATE_WINDOW
+    bucket[:] = [ts for ts in bucket if ts > cutoff]
+    if len(bucket) >= _PUBLIC_CATALOG_RATE_LIMIT:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Demasiadas solicitudes al catálogo. Intenta nuevamente en unos segundos."
+        )
+    bucket.append(now)
+
+
+def _resolve_catalog_image_urls(raw_url: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+    if not raw_url:
+        return None, None
+    s = str(raw_url).strip()
+    if not s:
+        return None, None
+    if s.startswith("http://") or s.startswith("https://"):
+        if "/medium_" in s:
+            return s.replace("/medium_", "/thumb_"), s
+        if "/thumb_" in s:
+            return s, s.replace("/thumb_", "/medium_")
+        return s, s
+    if s.startswith("/static/"):
+        if "/medium_" in s:
+            return s.replace("/medium_", "/thumb_"), s
+        if "/thumb_" in s:
+            return s, s.replace("/thumb_", "/medium_")
+        return s, s
+    # Local 12-char hash or filename
+    clean_id = s.replace("medium_", "").replace("thumb_", "").replace(".webp", "")
+    return f"/static/products/thumb_{clean_id}.webp", f"/static/products/medium_{clean_id}.webp"
+
+
+def _require_catalog_admin_context(authorization: Optional[str]) -> tuple[str, Optional[str]]:
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Autenticación requerida.")
+    tok = decode_access_token(authorization.split(" ", 1)[1])
+    if not tok or not tok.get("business_id"):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token de sesión inválido o expirado.")
+    role = str(tok.get("role") or "").upper()
+    if role and role not in {"OWNER", "ADMIN", "BRANCH_MANAGER", "SUPERVISOR"}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="No tienes permisos para administrar el catálogo.")
+    return str(tok["business_id"]), tok.get("sub")
+
+
+def _serialize_catalog_config(cfg: CatalogConfigModel, request: Request) -> Dict[str, Any]:
+    origin = str(request.base_url).rstrip("/")
+    return {
+        "id": cfg.id,
+        "business_id": cfg.business_id,
+        "branch_id": cfg.branch_id,
+        "slug": cfg.slug,
+        "is_active": bool(cfg.is_active),
+        "display_name": cfg.display_name,
+        "description": cfg.description or "",
+        "whatsapp_number": cfg.whatsapp_number or "",
+        "price_display_mode": cfg.price_display_mode or "BOTH",
+        "hide_out_of_stock": bool(cfg.hide_out_of_stock),
+        "min_stock_threshold": int(cfg.min_stock_threshold or 0),
+        "public_path": f"/catalogo/{cfg.slug}",
+        "public_url": f"{origin}/catalogo/{cfg.slug}",
+        "created_at": cfg.created_at.isoformat() if cfg.created_at else None,
+        "updated_at": cfg.updated_at.isoformat() if cfg.updated_at else None,
+    }
+
+
+@api_router.get("/catalog/config")
+async def get_catalog_config(
+    request: Request,
+    branch_id: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    verify_system_operational()
+    biz_id, _ = _require_catalog_admin_context(authorization)
+
+    stmt = select(CatalogConfigModel).where(CatalogConfigModel.business_id == biz_id)
+    if branch_id:
+        stmt = stmt.where(CatalogConfigModel.branch_id == branch_id)
+    res = await db.execute(stmt.order_by(CatalogConfigModel.created_at.asc()).limit(1))
+    cfg = res.scalar_one_or_none()
+
+    if cfg:
+        return _serialize_catalog_config(cfg, request)
+
+    # Borrador sugerido si el negocio aún no ha configurado su catálogo
+    biz_res = await db.execute(select(BusinessModel).where(BusinessModel.id == biz_id))
+    biz = biz_res.scalar_one_or_none()
+    base_name = (biz.trade_name or biz.legal_name) if biz else "Mi Negocio"
+    import re as _re
+    suggested_slug = _re.sub(r"[^a-z0-9]+", "-", base_name.lower()).strip("-") or f"tienda-{biz_id[-6:]}"
+    if len(suggested_slug) < 3:
+        suggested_slug = f"tienda-{suggested_slug}"
+    origin = str(request.base_url).rstrip("/")
+    return {
+        "id": None,
+        "business_id": biz_id,
+        "branch_id": branch_id,
+        "slug": suggested_slug,
+        "is_active": False,
+        "display_name": base_name,
+        "description": "",
+        "whatsapp_number": "",
+        "price_display_mode": "BOTH",
+        "hide_out_of_stock": False,
+        "min_stock_threshold": 0,
+        "public_path": f"/catalogo/{suggested_slug}",
+        "public_url": f"{origin}/catalogo/{suggested_slug}",
+        "created_at": None,
+        "updated_at": None,
+    }
+
+
+@api_router.put("/catalog/config")
+async def upsert_catalog_config(
+    payload: CatalogConfigUpsert,
+    request: Request,
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    verify_system_operational()
+    biz_id, _ = _require_catalog_admin_context(authorization)
+
+    # Validar sucursal si fue provista
+    target_branch_id = payload.branch_id.strip() if payload.branch_id and payload.branch_id.strip() else None
+    if target_branch_id:
+        br_res = await db.execute(
+            select(BranchModel.id).where(BranchModel.id == target_branch_id, BranchModel.business_id == biz_id)
+        )
+        if not br_res.scalar_one_or_none():
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="La sucursal seleccionada no pertenece a tu negocio.")
+
+    # Buscar configuración existente del negocio
+    existing_res = await db.execute(
+        select(CatalogConfigModel).where(CatalogConfigModel.business_id == biz_id).limit(1)
+    )
+    existing = existing_res.scalar_one_or_none()
+
+    # Verificar unicidad global de slug (case-insensitive)
+    slug_check = await db.execute(
+        select(CatalogConfigModel).where(func.lower(CatalogConfigModel.slug) == payload.slug.lower())
+    )
+    slug_owner = slug_check.scalar_one_or_none()
+    if slug_owner and (not existing or slug_owner.id != existing.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"El identificador '{payload.slug}' ya está en uso por otro catálogo. Elige uno distinto."
+        )
+
+    now = datetime.utcnow()
+    if existing:
+        existing.branch_id = target_branch_id
+        existing.slug = payload.slug
+        existing.is_active = payload.is_active
+        existing.display_name = payload.display_name.strip()
+        existing.description = (payload.description or "").strip() or None
+        existing.whatsapp_number = payload.whatsapp_number
+        existing.price_display_mode = payload.price_display_mode
+        existing.hide_out_of_stock = payload.hide_out_of_stock
+        existing.min_stock_threshold = payload.min_stock_threshold
+        existing.updated_at = now
+        cfg = existing
+    else:
+        cfg = CatalogConfigModel(
+            id=f"catcfg-{uuid.uuid4().hex[:10]}",
+            business_id=biz_id,
+            branch_id=target_branch_id,
+            slug=payload.slug,
+            is_active=payload.is_active,
+            display_name=payload.display_name.strip(),
+            description=(payload.description or "").strip() or None,
+            whatsapp_number=payload.whatsapp_number,
+            price_display_mode=payload.price_display_mode,
+            hide_out_of_stock=payload.hide_out_of_stock,
+            min_stock_threshold=payload.min_stock_threshold,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(cfg)
+
+    await db.commit()
+    await db.refresh(cfg)
+    return _serialize_catalog_config(cfg, request)
+
+
+@api_router.patch("/catalog/products/visibility")
+async def bulk_update_catalog_product_visibility(
+    payload: CatalogBulkVisibilityRequest,
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    verify_system_operational()
+    biz_id, _ = _require_catalog_admin_context(authorization)
+
+    res = await db.execute(
+        update(ProductModel)
+        .where(
+            ProductModel.business_id == biz_id,
+            ProductModel.id.in_(payload.product_ids),
+            ProductModel.deleted_at.is_(None),
+        )
+        .values(show_in_catalog=payload.show_in_catalog, updated_at=datetime.utcnow())
+    )
+    await db.commit()
+    return {
+        "status": "UPDATED",
+        "updated_count": res.rowcount or 0,
+        "show_in_catalog": payload.show_in_catalog,
+    }
+
+
+@api_router.patch("/catalog/categories/{category_id}/visibility")
+async def update_catalog_category_visibility(
+    category_id: str,
+    payload: CatalogCategoryVisibilityRequest,
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    verify_system_operational()
+    biz_id, _ = _require_catalog_admin_context(authorization)
+
+    res = await db.execute(
+        select(CategoryModel).where(
+            CategoryModel.id == category_id,
+            CategoryModel.business_id == biz_id,
+            CategoryModel.deleted_at.is_(None),
+        )
+    )
+    cat = res.scalar_one_or_none()
+    if not cat:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Categoría no encontrada.")
+
+    cat.show_in_catalog = payload.show_in_catalog
+    cat.updated_at = datetime.utcnow()
+    await db.commit()
+    return {"id": cat.id, "name": cat.name, "show_in_catalog": bool(cat.show_in_catalog)}
+
+
+@api_router.get("/public/catalog/{slug}")
+async def get_public_catalog(
+    slug: str,
+    request: Request,
+    response: Response,
+    q: Optional[str] = Query(None, max_length=100),
+    category: Optional[str] = Query(None, max_length=100),
+    page: int = Query(1, ge=1),
+    limit: int = Query(24, ge=1, le=100),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Endpoint público de solo lectura para el Catálogo Web de clientes.
+    No requiere autenticación, aplica rate limiting por IP, Cache-Control corto y
+    proyección estricta de seguridad (nunca expone costos, márgenes, proveedores ni usuarios).
+    """
+    _check_public_catalog_rate_limit(request)
+
+    clean_slug = (slug or "").strip().lower()
+    cfg_res = await db.execute(
+        select(CatalogConfigModel).where(func.lower(CatalogConfigModel.slug) == clean_slug).limit(1)
+    )
+    cfg = cfg_res.scalar_one_or_none()
+    if not cfg or not cfg.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Catálogo no disponible.")
+
+    # Tasa cambiaria vigente del negocio
+    settings_res = await db.execute(
+        select(SystemSettingsModel).where(SystemSettingsModel.business_id == cfg.business_id).limit(1)
+    )
+    sys_cfg = settings_res.scalar_one_or_none()
+    exchange_rate = float(sys_cfg.current_exchange_rate_bs) if sys_cfg and sys_cfg.current_exchange_rate_bs else 0.0
+
+    # Categorías ocultas del catálogo
+    hidden_cats_res = await db.execute(
+        select(CategoryModel.id, CategoryModel.name).where(
+            CategoryModel.business_id == cfg.business_id,
+            CategoryModel.show_in_catalog.is_(False),
+            CategoryModel.deleted_at.is_(None),
+        )
+    )
+    hidden_cat_ids = set()
+    hidden_cat_names = set()
+    for cid, cname in hidden_cats_res.all():
+        hidden_cat_ids.add(cid)
+        if cname:
+            hidden_cat_names.add(cname.strip().lower())
+
+    # Productos visibles (soft-delete + show_in_catalog + is_active)
+    prod_res = await db.execute(
+        select(ProductModel).where(
+            ProductModel.business_id == cfg.business_id,
+            ProductModel.deleted_at.is_(None),
+            ProductModel.is_active.is_(True),
+            ProductModel.show_in_catalog.is_(True),
+        ).order_by(ProductModel.category.asc(), ProductModel.name.asc())
+    )
+    all_prods = prod_res.scalars().all()
+
+    # Stock por sucursal si el catálogo está filtrado a una sede específica
+    branch_stock_map: Dict[str, float] = {}
+    if cfg.branch_id:
+        bi_res = await db.execute(
+            select(BranchInventoryModel.product_id, BranchInventoryModel.current_stock).where(
+                BranchInventoryModel.branch_id == cfg.branch_id
+            )
+        )
+        for pid, st in bi_res.all():
+            branch_stock_map[pid] = float(st or 0.0)
+
+    threshold = int(cfg.min_stock_threshold or 0)
+    mode = (cfg.price_display_mode or "BOTH").upper()
+
+    eligible_items: List[Dict[str, Any]] = []
+    available_categories_set: set[str] = set()
+
+    for p in all_prods:
+        cat_name = (p.category or "General").strip() or "General"
+        if (p.category_id and p.category_id in hidden_cat_ids) or (cat_name.lower() in hidden_cat_names):
+            continue
+
+        is_service = (p.product_type or "physical").lower() == "service"
+        if is_service:
+            in_stock = True
+        else:
+            effective_stock = branch_stock_map.get(p.id, float(p.current_stock or 0.0)) if cfg.branch_id else float(p.current_stock or 0.0)
+            in_stock = effective_stock > threshold
+            if cfg.hide_out_of_stock and not in_stock:
+                continue
+
+        available_categories_set.add(cat_name)
+
+        # Filtros de consulta (búsqueda y categoría)
+        if category and category.strip().lower() not in ("all", "todas", "todos"):
+            if cat_name.lower() != category.strip().lower():
+                continue
+
+        if q and q.strip():
+            needle = q.strip().lower()
+            if needle not in (p.name or "").lower() and needle not in (p.sku or "").lower() and needle not in (p.description or "").lower():
+                continue
+
+        sale_usd = round(float(p.sale_price or 0.0), 2)
+        sale_bs = round(sale_usd * exchange_rate, 2) if exchange_rate > 0 else None
+        thumb_url, medium_url = _resolve_catalog_image_urls(p.image_url)
+
+        # Proyección estricta de seguridad (sin costos, márgenes, proveedores, usuarios ni stock interno)
+        eligible_items.append({
+            "id": p.id,
+            "name": p.name,
+            "description": p.description or "",
+            "category": cat_name,
+            "unit_measure": p.unit_measure or "UND",
+            "in_stock": in_stock,
+            "price_usd": sale_usd if mode in ("USD_ONLY", "BOTH") else None,
+            "price_bs": sale_bs if mode in ("VES_ONLY", "BOTH") else None,
+            "image_thumb_url": thumb_url,
+            "image_medium_url": medium_url,
+        })
+
+    total = len(eligible_items)
+    total_pages = max(1, math.ceil(total / limit))
+    start = (page - 1) * limit
+    paginated = eligible_items[start : start + limit]
+
+    response.headers["Cache-Control"] = "public, max-age=45, stale-while-revalidate=30"
+
+    return {
+        "catalog": {
+            "slug": cfg.slug,
+            "display_name": cfg.display_name,
+            "description": cfg.description or "",
+            "whatsapp_number": cfg.whatsapp_number or None,
+            "price_display_mode": mode,
+            "exchange_rate": exchange_rate if mode in ("VES_ONLY", "BOTH") else None,
+            "generated_at": datetime.utcnow().isoformat() + "Z",
+        },
+        "categories": sorted(available_categories_set),
+        "pagination": {
+            "page": page,
+            "limit": limit,
+            "total": total,
+            "total_pages": total_pages,
+        },
+        "items": paginated,
+    }
+
 
 
 

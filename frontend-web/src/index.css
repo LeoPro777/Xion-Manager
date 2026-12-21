@@ -310,3 +310,34 @@ table th, table td {
   color: rgba(var(--slate-500-rgb), 1) !important;
 }
 
+/* Dedicated Client-Side PDF Print Styles for CatalogPage */
+@media print {
+  @page {
+    size: letter portrait;
+    margin: 12mm;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  aside, header, nav, .print\:hidden {
+    display: none !important;
+  }
+
+  main {
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  .xion-catalog-print-area {
+    display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}
+

@@ -190,6 +190,54 @@ async def on_startup():
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_products_business_sku_active ON public.products (business_id, UPPER(sku)) WHERE deleted_at IS NULL;",
                 "CREATE INDEX IF NOT EXISTS ix_products_business_barcode ON public.products (business_id, barcode) WHERE barcode IS NOT NULL AND deleted_at IS NULL;",
                 "CREATE INDEX IF NOT EXISTS ix_products_business_category ON public.products (business_id, category_id) WHERE deleted_at IS NULL;",
+                # Catálogo Web Público (catalog_configs + visibilidad en productos/categorías)
+                "ALTER TABLE public.products ADD COLUMN IF NOT EXISTS show_in_catalog BOOLEAN DEFAULT TRUE;",
+                "ALTER TABLE public.categories ADD COLUMN IF NOT EXISTS show_in_catalog BOOLEAN DEFAULT TRUE;",
+                "CREATE INDEX IF NOT EXISTS ix_products_catalog_visible ON public.products (business_id, show_in_catalog) WHERE deleted_at IS NULL;",
+                """
+                CREATE TABLE IF NOT EXISTS public.catalog_configs (
+                    id VARCHAR(36) PRIMARY KEY,
+                    business_id VARCHAR(36) NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+                    branch_id VARCHAR(36) REFERENCES branches(id) ON DELETE SET NULL,
+                    slug VARCHAR(100) UNIQUE NOT NULL,
+                    is_active BOOLEAN NOT NULL DEFAULT FALSE,
+                    display_name VARCHAR(150) NOT NULL DEFAULT '',
+                    description TEXT,
+                    whatsapp_number VARCHAR(30),
+                    price_display_mode VARCHAR(20) NOT NULL DEFAULT 'BOTH',
+                    hide_out_of_stock BOOLEAN NOT NULL DEFAULT FALSE,
+                    min_stock_threshold INTEGER NOT NULL DEFAULT 0,
+                    created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT (NOW() AT TIME ZONE 'utc'),
+                    updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT (NOW() AT TIME ZONE 'utc')
+                );
+                """,
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_catalog_configs_slug_lower ON public.catalog_configs (LOWER(slug));",
+                "CREATE INDEX IF NOT EXISTS ix_catalog_configs_business_branch ON public.catalog_configs (business_id, branch_id);",
+                """
+                CREATE TABLE IF NOT EXISTS public.held_sales (
+                    id VARCHAR(36) PRIMARY KEY,
+                    business_id VARCHAR(36) NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+                    branch_id VARCHAR(36),
+                    origin_register_id VARCHAR(64),
+                    origin_register_name VARCHAR(120),
+                    cashier_name VARCHAR(120),
+                    name VARCHAR(255) NOT NULL,
+                    client_id VARCHAR(36),
+                    client_identifier VARCHAR(100) DEFAULT '',
+                    client_name VARCHAR(255),
+                    client_json JSONB,
+                    items_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+                    total_usd NUMERIC(12, 2) DEFAULT 0.0,
+                    item_count NUMERIC(12, 3) DEFAULT 0.0,
+                    status VARCHAR(20) NOT NULL DEFAULT 'OPEN',
+                    claimed_by_register_id VARCHAR(64),
+                    claimed_by_register_name VARCHAR(120),
+                    claimed_at TIMESTAMP WITHOUT TIME ZONE,
+                    created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT (NOW() AT TIME ZONE 'utc'),
+                    updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT (NOW() AT TIME ZONE 'utc')
+                );
+                """,
+                "CREATE INDEX IF NOT EXISTS ix_held_sales_biz_branch_status ON public.held_sales (business_id, branch_id, status);",
             ]
             for alter_sql in additive_alters:
                 try:

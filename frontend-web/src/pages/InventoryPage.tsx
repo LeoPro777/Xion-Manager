@@ -24,7 +24,9 @@ import {
   Download,
   Check,
   RefreshCw,
-  History
+  History,
+  Eye,
+  EyeOff
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api, resolveImageUrl } from '../services/api';
@@ -273,6 +275,17 @@ export const InventoryPage: React.FC = () => {
     if (confirm('¿Estás seguro de eliminar este producto del catálogo maestro?')) {
       await api.deleteProduct(id);
       setItems(items.filter(p => p.id !== id && p.product_id !== id));
+    }
+  };
+
+  // Toggle Product Visibility in Public Web Catalog
+  const handleToggleCatalogVisibility = async (item: ProductInventory) => {
+    const nextVisible = item.show_in_catalog === false ? true : false;
+    setItems(prev => prev.map(p => (p.id === item.id ? { ...p, show_in_catalog: nextVisible } : p)));
+    try {
+      await api.bulkUpdateCatalogVisibility([item.id], nextVisible);
+    } catch {
+      setItems(prev => prev.map(p => (p.id === item.id ? { ...p, show_in_catalog: !nextVisible } : p)));
     }
   };
 
@@ -936,6 +949,17 @@ export const InventoryPage: React.FC = () => {
                           <Edit className="w-3.5 h-3.5" />
                         </button>
                         <button
+                          onClick={() => handleToggleCatalogVisibility(item)}
+                          className={`p-1.5 rounded-lg border transition-all ${
+                            item.show_in_catalog === false
+                              ? 'bg-slate-900 border-slate-800 text-slate-600 hover:text-cyan-400 hover:border-cyan-500/40'
+                              : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-400 hover:bg-cyan-500/20'
+                          }`}
+                          title={item.show_in_catalog === false ? 'Oculto en Catálogo Web (clic para mostrar)' : 'Visible en Catálogo Web (clic para ocultar)'}
+                        >
+                          {item.show_in_catalog === false ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
                           onClick={() => handleDeleteProduct(item.id)}
                           className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-rose-500/50 text-slate-400 hover:text-rose-400 transition-all"
                           title="Eliminar Producto"
@@ -1029,6 +1053,17 @@ export const InventoryPage: React.FC = () => {
                       className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-cyan-500/50 text-slate-300 hover:text-cyan-400 transition-all"
                     >
                       <Edit className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      onClick={() => handleToggleCatalogVisibility(item)}
+                      className={`p-1.5 rounded-lg border transition-all ${
+                        item.show_in_catalog === false
+                          ? 'bg-slate-900 border-slate-800 text-slate-600 hover:text-cyan-400'
+                          : 'bg-cyan-500/10 border-cyan-500/30 text-cyan-400 hover:bg-cyan-500/20'
+                      }`}
+                      title={item.show_in_catalog === false ? 'Oculto en Catálogo Web' : 'Visible en Catálogo Web'}
+                    >
+                      {item.show_in_catalog === false ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
                     </button>
                     <button
                       onClick={() => handleDeleteProduct(item.id)}

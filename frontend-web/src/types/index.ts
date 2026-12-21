@@ -146,6 +146,7 @@ export interface ProductInventory {
   current_stock: number;
   min_stock_alert: number;
   image_url?: string;
+  show_in_catalog?: boolean;
   combo_items?: ComboItem[];
   branch_id?: string;
   branch_name?: string;
@@ -199,6 +200,7 @@ export interface CategoryItem {
   description?: string;
   color?: string;
   icon?: string;
+  show_in_catalog?: boolean;
   is_active: boolean;
 }
 
@@ -577,6 +579,59 @@ export interface ClientReceivableLedgerItem {
   reference?: string;
   notes?: string;
   created_at: string;
+}
+
+export type PriceDisplayMode = 'USD_ONLY' | 'VES_ONLY' | 'BOTH' | 'HIDDEN';
+
+export interface CatalogConfig {
+  id: string | null;
+  business_id: string;
+  branch_id: string | null;
+  slug: string;
+  is_active: boolean;
+  display_name: string;
+  description: string;
+  whatsapp_number: string;
+  price_display_mode: PriceDisplayMode;
+  hide_out_of_stock: boolean;
+  min_stock_threshold: number;
+  public_path: string;
+  public_url: string;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface PublicCatalogProduct {
+  id: string;
+  name: string;
+  description: string;
+  category: string;
+  unit_measure: string;
+  in_stock: boolean;
+  price_usd: number | null;
+  price_bs: number | null;
+  image_thumb_url: string | null;
+  image_medium_url: string | null;
+}
+
+export interface PublicCatalogResponse {
+  catalog: {
+    slug: string;
+    display_name: string;
+    description: string;
+    whatsapp_number: string | null;
+    price_display_mode: PriceDisplayMode;
+    exchange_rate: number | null;
+    generated_at: string;
+  };
+  categories: string[];
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    total_pages: number;
+  };
+  items: PublicCatalogProduct[];
 }
 
 
