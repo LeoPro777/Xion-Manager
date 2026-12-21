@@ -7990,17 +7990,46 @@ async def _resolve_pos_tenant(
     x_business_id: Optional[str],
     db: AsyncSession,
 ) -> tuple[str, Dict[str, Any]]:
+    """
+    Aislamiento multi-tenant estricto para terminales POS:
+    1. Prioriza business_id firmado en el JWT (X-Device-Token o Authorization Bearer).
+    2. Si se envía un device_token opaco registrado en cash_registers, resuelve su business_id real desde BD.
+    3. Rechaza spoofing si X-Business-Id contradice el business_id del token firmado (403).
+    4. Jamás cae en un business_id hardcodeado o del primer negocio de la BD (401).
+    """
     token_str = x_device_token or authorization
     claims: Dict[str, Any] = {}
+    clean_tok = ""
     if token_str:
         clean_tok = token_str.replace("Bearer ", "").strip()
         claims = decode_access_token(clean_tok) or {}
 
-    resolved_biz_id = x_business_id or claims.get("business_id")
-    if not resolved_biz_id:
-        b_res = await db.execute(select(BusinessModel.id).order_by(BusinessModel.created_at.asc()).limit(1))
-        resolved_biz_id = b_res.scalar_one_or_none() or "biz-25735853bd36"
-    return resolved_biz_id, claims
+    jwt_biz_id = claims.get("business_id")
+    if jwt_biz_id:
+        if x_business_id and str(x_business_id).strip() and str(x_business_id).strip() != str(jwt_biz_id):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Conflicto de tenant: X-Business-Id no coincide con el negocio autenticado."
+            )
+        return str(jwt_biz_id), claims
+
+    if clean_tok:
+        reg_res = await db.execute(
+            select(CashRegisterModel).where(CashRegisterModel.device_token == clean_tok).limit(1)
+        )
+        reg = reg_res.scalar_one_or_none()
+        if reg and reg.business_id:
+            if x_business_id and str(x_business_id).strip() and str(x_business_id).strip() != str(reg.business_id):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Conflicto de tenant: X-Business-Id no coincide con la terminal POS vinculada."
+                )
+            return str(reg.business_id), {"business_id": str(reg.business_id), "branch_id": reg.branch_id, "cash_register_id": reg.id}
+
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Token de dispositivo o sesión POS inválido para acceder a ventas en espera."
+    )
 
 
 @api_router.get("/pos/held-sales")
