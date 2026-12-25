@@ -235,7 +235,11 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
           {/* Logo Header */}
           <div className="px-4 h-16 border-b border-slate-800/70 flex items-center justify-between">
             <div className="flex items-center overflow-hidden py-1.5">
-              <TriakLogo className={isCollapsed ? 'h-9 w-9' : 'h-12 w-auto'} />
+              {isCollapsed ? (
+                <img src="/favicon.svg" alt="TRIAK" className="h-9 w-9 object-contain select-none" draggable={false} />
+              ) : (
+                <TriakLogo className="h-12 w-auto" />
+              )}
             </div>
             <button
               onClick={() => setIsCollapsed(!isCollapsed)}
