@@ -400,7 +400,7 @@ export const InventoryPage: React.FC = () => {
     setNewCatDesc('');
   };
 
-  // Excel Export (Plantilla Oficial 14 Campos Xion-POS)
+  // Excel Export (Plantilla Oficial 14 Campos TRIAK POS)
   const handleExportExcel = () => {
     const headers = [
       'SKU', 'CodigoBarras', 'Nombre', 'Descripcion', 'Categoria',
@@ -408,7 +408,7 @@ export const InventoryPage: React.FC = () => {
       'StockInicial', 'AlertaStock', 'TipoProducto', 'RegimenFiscal', 'UnidadMedida'
     ];
     const aoa: any[][] = [
-      ['XION POS — PLANTILLA OFICIAL DE CARGA MASIVA DE INVENTARIO'],
+      ['TRIAK POS — PLANTILLA OFICIAL DE CARGA MASIVA DE INVENTARIO'],
       ['Completa tus productos a partir de la fila 4. Al subir este archivo se abrirá el módulo de precarga para revisar y editar antes de guardar.'],
       headers,
       ...items.map(p => [
@@ -432,7 +432,7 @@ export const InventoryPage: React.FC = () => {
     ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 13 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 13 } }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Plantilla_Inventario');
-    XLSX.writeFile(wb, `Inventario_Xion_${new Date().toISOString().split('T')[0]}.xlsx`);
+    XLSX.writeFile(wb, `Inventario_TRIAK_${new Date().toISOString().split('T')[0]}.xlsx`);
   };
 
   // Excel Download Template (Exacta Plantilla Oficial 14 Campos + Hoja Instrucciones)
@@ -443,7 +443,7 @@ export const InventoryPage: React.FC = () => {
       'StockInicial', 'AlertaStock', 'TipoProducto', 'RegimenFiscal', 'UnidadMedida'
     ];
     const sheet1Data: any[][] = [
-      ['XION POS — PLANTILLA OFICIAL DE CARGA MASIVA DE INVENTARIO'],
+      ['TRIAK POS — PLANTILLA OFICIAL DE CARGA MASIVA DE INVENTARIO'],
       ['Completa tus productos a partir de la fila 4. Al subir este archivo se abrirá el módulo de precarga para revisar y editar antes de guardar.'],
       headers,
       ['BEB-001', '759100100101', 'Refresco Cola 2L', 'Botella PET retornable 2 litros', 'Bebidas', 1.25, 2.00, 1.75, 6, 48, 12, 'Fisico', 'IVA', 'UND'],
@@ -454,7 +454,7 @@ export const InventoryPage: React.FC = () => {
     ws1['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 13 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 13 } }];
 
     const instructionsData: any[][] = [
-      ['GUÍA DE CAMPOS — IMPORTACIÓN DE INVENTARIO XION POS'],
+      ['GUÍA DE CAMPOS — IMPORTACIÓN DE INVENTARIO TRIAK POS'],
       ['Columna', 'Requisito', 'Tipo', 'Ejemplo / Valores', 'Descripción'],
       ['SKU', 'Obligatorio (mín. 3 car.)', 'Texto único', 'BEB-001', 'Código interno único del producto. No puede repetirse.'],
       ['CodigoBarras', 'Opcional', 'Texto numérico', '759100100101', 'Código EAN/UPC escaneable con lector láser.'],
@@ -477,7 +477,7 @@ export const InventoryPage: React.FC = () => {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws1, 'Plantilla_Inventario');
     XLSX.utils.book_append_sheet(wb, ws2, 'Instrucciones');
-    XLSX.writeFile(wb, 'Plantilla_Inventario_Xion_POS.xlsx');
+    XLSX.writeFile(wb, 'Plantilla_Inventario_TRIAK_POS.xlsx');
   };
 
   const parseExcelCurrency = (val: any, fallback = 0): number => {
@@ -1767,7 +1767,7 @@ export const InventoryPage: React.FC = () => {
 
             <div className="space-y-4 text-xs">
               <p className="text-slate-300">
-                Usa la plantilla oficial homologada con Xion-POS (<span className="font-mono text-cyan-400">SKU, CodigoBarras, Nombre, Descripcion, Categoria, Costo_USD, PrecioVenta_USD, PrecioMayorista_USD, UnidadesPaquete, StockInicial, AlertaStock, TipoProducto, RegimenFiscal, UnidadMedida</span>). Al subirla podrás revisar y editar las filas antes de guardar.
+                Usa la plantilla oficial homologada con TRIAK POS (<span className="font-mono text-cyan-400">SKU, CodigoBarras, Nombre, Descripcion, Categoria, Costo_USD, PrecioVenta_USD, PrecioMayorista_USD, UnidadesPaquete, StockInicial, AlertaStock, TipoProducto, RegimenFiscal, UnidadMedida</span>). Al subirla podrás revisar y editar las filas antes de guardar.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1775,7 +1775,7 @@ export const InventoryPage: React.FC = () => {
                   <div>
                     <div className="font-bold text-slate-200 flex items-center gap-2">
                       <Download className="w-4 h-4 text-emerald-400" />
-                      1. Plantilla Oficial Xion-POS
+                      1. Plantilla Oficial TRIAK POS
                     </div>
                     <p className="text-slate-400 text-[11px] mt-1">
                       XLSX con hojas <strong className="text-slate-300">Plantilla_Inventario</strong> e <strong className="text-slate-300">Instrucciones</strong> y ejemplos precargados.

@@ -123,7 +123,7 @@ export const SubscriptionPaymentsListModal: React.FC<SubscriptionPaymentsListMod
               <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
                 <span>Mis Pagos de Suscripción</span>
                 <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
-                  Xion Pay
+                  TRIAK Pay
                 </span>
               </h3>
               <p className="text-[11px] text-slate-400">

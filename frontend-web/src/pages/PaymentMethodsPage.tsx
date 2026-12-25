@@ -120,7 +120,7 @@ export const PaymentMethodsPage: React.FC = () => {
     try {
       const saved = await api.updateCashDenominations(cashDenoms);
       setCashDenoms(saved);
-      showNotification('Configuración de billetes (USD/VES) guardada y lista para sincronizar con Xion-POS.', 'success');
+      showNotification('Configuración de billetes (USD/VES) guardada y lista para sincronizar con TRIAK POS.', 'success');
     } catch (err: any) {
       showNotification(err?.message || 'Error al guardar denominaciones de billetes.', 'error');
     } finally {
@@ -283,7 +283,7 @@ export const PaymentMethodsPage: React.FC = () => {
         };
         const created = await api.createPaymentMethod(createPayload);
         setMethods([...methods, created]);
-        showNotification(`Método "${created.name}" creado y sincronizado con Xion-POS.`);
+        showNotification(`Método "${created.name}" creado y sincronizado con TRIAK POS.`);
       }
       setShowModal(false);
     } catch (err: any) {
@@ -332,7 +332,7 @@ export const PaymentMethodsPage: React.FC = () => {
                 Métodos de Pago y Pasarelas
               </h3>
               <p className="text-[11px] sm:text-xs text-slate-400 hidden xs:block">
-                Canales de cobro, divisas (VES/USD) e impuestos para terminales Xion-POS
+                Canales de cobro, divisas (VES/USD) e impuestos para terminales TRIAK POS
               </p>
             </div>
           </div>
@@ -382,7 +382,7 @@ export const PaymentMethodsPage: React.FC = () => {
                 Configuración de Billetes (Efectivo)
               </h4>
               <p className="text-[11px] text-slate-400">
-                Denominaciones válidas para pagos en efectivo, vueltos y arqueo bimonetario en Xion-POS
+                Denominaciones válidas para pagos en efectivo, vueltos y arqueo bimonetario en TRIAK POS
               </p>
             </div>
           </div>
@@ -570,7 +570,7 @@ export const PaymentMethodsPage: React.FC = () => {
       <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 flex items-start gap-3">
         <Info className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
         <div className="space-y-0.5">
-          <h5 className="text-xs font-bold text-amber-300">Reglas de Integración con Xion-POS:</h5>
+          <h5 className="text-xs font-bold text-amber-300">Reglas de Integración con TRIAK POS:</h5>
           <p className="text-[11px] text-amber-200/80 leading-relaxed">
             Los métodos marcados como <strong>SISTEMA</strong> (Pago Móvil, Zelle, Efectivo, Tarjetas, etc.) disponen de imágenes oficiales fijas y esquemas fiscales predeterminados. Puedes alternar libremente su disponibilidad activándolos o desactivándolos. Los métodos personalizados pueden ser editados o eliminados libremente siempre que no posean transacciones activas en turnos abiertos.
           </p>

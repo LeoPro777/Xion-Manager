@@ -195,7 +195,7 @@ export const CatalogPage: React.FC = () => {
       URL.revokeObjectURL(url);
 
       const link = document.createElement('a');
-      link.download = `QR_Catalogo_${savedConfig?.slug || sanitizedSlug || 'xion'}.png`;
+      link.download = `QR_Catalogo_${savedConfig?.slug || sanitizedSlug || 'triak'}.png`;
       link.href = canvas.toDataURL('image/png');
       link.click();
     };
@@ -461,7 +461,10 @@ export const CatalogPage: React.FC = () => {
   <main>${sectionsHtml || '<p style="font-size:12px;color:#64748b;">No hay productos disponibles para exportar.</p>'}</main>
   <footer class="doc-footer">
     <span>Precios sujetos a cambio sin previo aviso.</span>
-    <span>${escapeHtml(livePublicUrl)}</span>
+    <span style="display:inline-flex;align-items:center;gap:6px;">
+      <img src="${escapeHtml(origin)}/brand/TMWHITE.svg" alt="TRIAK Manager" style="height:18px;width:auto;object-fit:contain;" />
+      <span>${escapeHtml(livePublicUrl)}</span>
+    </span>
   </footer>
 </body>
 </html>`;
@@ -677,7 +680,7 @@ export const CatalogPage: React.FC = () => {
                   maxLength={150}
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Ej: Comercial Xion C.A."
+                  placeholder="Ej: Comercial TRIAK C.A."
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-slate-100 focus:outline-none focus:border-cyan-500/60"
                 />
               </div>
@@ -850,7 +853,7 @@ export const CatalogPage: React.FC = () => {
               {/* QR Preview & Download */}
               <div className="p-4 rounded-xl bg-slate-950/80 border border-slate-800 flex flex-col items-center text-center space-y-3">
                 <div ref={qrContainerRef} className="p-2 bg-white rounded-xl shadow-sm">
-                  <QrCodeSvg value={livePublicUrl} size={172} logoText="X" />
+                  <QrCodeSvg value={livePublicUrl} size={172} logoText="T" />
                 </div>
                 <div className="space-y-0.5">
                   <div className="text-xs font-semibold text-slate-200 flex items-center justify-center gap-1.5">

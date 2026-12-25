@@ -90,7 +90,7 @@ export const PublicCatalogPage: React.FC<PublicCatalogPageProps> = ({ slug }) =>
 
   if (notFound) {
     return (
-      <div className="min-h-screen bg-[#090D16] text-slate-100 flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#0D0D0D] text-slate-100 flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-3">
           <div className="w-12 h-12 rounded-2xl bg-slate-800 border border-slate-700 flex items-center justify-center mx-auto text-slate-400">
             <Store className="w-6 h-6" />
@@ -110,9 +110,9 @@ export const PublicCatalogPage: React.FC<PublicCatalogPageProps> = ({ slug }) =>
   const pagination = data?.pagination;
 
   return (
-    <div className="min-h-screen bg-[#090D16] text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-[#0D0D0D] text-slate-100 flex flex-col">
       {/* Sticky Mobile-First Header */}
-      <header className="sticky top-0 z-30 bg-[#090D16]/95 backdrop-blur-md border-b border-slate-800/80">
+      <header className="sticky top-0 z-30 bg-[#0D0D0D]/95 backdrop-blur-md border-b border-slate-800/80">
         <div className="max-w-6xl mx-auto px-4 py-4 space-y-3">
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
@@ -357,7 +357,7 @@ export const PublicCatalogPage: React.FC<PublicCatalogPageProps> = ({ slug }) =>
       </main>
 
       <footer className="border-t border-slate-800/70 py-4 text-center text-[11px] text-slate-500">
-        Precios sujetos a cambio sin previo aviso · Catálogo impulsado por Xion Manager
+        Precios sujetos a cambio sin previo aviso · Catálogo impulsado por TRIAK Manager
       </footer>
     </div>
   );

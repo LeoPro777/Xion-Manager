@@ -155,7 +155,7 @@ export const PendingPairingScreen: React.FC<PendingPairingScreenProps> = ({
 
   const handleShareWhatsApp = () => {
     if (!pairingCode) return;
-    const text = `Hola, solicito acceso a Xion Manager. Mi código numérico de vinculación es: ${pairingCode}`;
+    const text = `Hola, solicito acceso a TRIAK Manager. Mi código numérico de vinculación es: ${pairingCode}`;
     window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank');
   };
 
@@ -200,7 +200,7 @@ export const PendingPairingScreen: React.FC<PendingPairingScreenProps> = ({
             XM
           </div>
           <div>
-            <h1 className="text-sm sm:text-base font-extrabold text-white">Xion Manager</h1>
+            <h1 className="text-sm sm:text-base font-extrabold text-white">TRIAK Manager</h1>
             <p className="text-[11px] text-slate-400">Portal de Vinculación de Colaboradores</p>
           </div>
         </div>
@@ -242,7 +242,7 @@ export const PendingPairingScreen: React.FC<PendingPairingScreenProps> = ({
             <p className="text-xs text-slate-400 leading-relaxed">
               {pairingStatus === 'APPROVED' 
                 ? `El Dueño ha autorizado tu acceso como ${approvedRole}. Inicializando tu panel de trabajo...`
-                : 'Tu cuenta está en espera. Entrega este código numérico de 6 dígitos o presenta el QR al Dueño para que autorice tu acceso en Xion Manager.'
+                : 'Tu cuenta está en espera. Entrega este código numérico de 6 dígitos o presenta el QR al Dueño para que autorice tu acceso en TRIAK Manager.'
               }
             </p>
           </div>
@@ -358,7 +358,7 @@ export const PendingPairingScreen: React.FC<PendingPairingScreenProps> = ({
 
       {/* Pie de Página */}
       <footer className="max-w-4xl w-full mx-auto text-center pt-4 border-t border-slate-800/80 text-[11px] text-slate-400 relative z-10">
-        Xion-Manager • Protocolo de Vinculación Segura Multi-Tenant
+        TRIAK Manager • Protocolo de Vinculación Segura Multi-Tenant
       </footer>
     </div>
   );

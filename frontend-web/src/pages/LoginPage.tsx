@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Shield, Zap, Lock, Mail, ArrowRight, UserCheck, UserPlus, Phone } from 'lucide-react';
 import { Role, User } from '../types';
 import { api } from '../services/api';
+import { TriakLogo } from '../components/TriakLogo';
 
 interface LoginPageProps {
   onLoginSuccess: (user: User) => void;
@@ -153,7 +154,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   };
 
   const rolesList: { role: Role; label: string; desc: string; color: string }[] = [
-    { role: 'OWNER', label: 'Dueño / Propietario', desc: 'Acceso total y compras Xion-Pay', color: 'from-amber-500/20 to-orange-500/10 text-amber-300 border-amber-500/40' },
+    { role: 'OWNER', label: 'Dueño / Propietario', desc: 'Acceso total y compras TRIAK Pay', color: 'from-amber-500/20 to-orange-500/10 text-amber-300 border-amber-500/40' },
     { role: 'ADMIN', label: 'Administrador', desc: 'Control multi-sucursal y stock', color: 'from-cyan-500/20 to-blue-500/10 text-cyan-300 border-cyan-500/40' },
     { role: 'BRANCH_MANAGER', label: 'Gerente Sucursal', desc: 'Operativa de su sede asignada', color: 'from-emerald-500/20 to-teal-500/10 text-emerald-300 border-emerald-500/40' },
     { role: 'SUPERVISOR', label: 'Supervisor', desc: 'Validación de arqueos y turnos', color: 'from-purple-500/20 to-indigo-500/10 text-purple-300 border-purple-500/40' },
@@ -164,17 +165,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
   return (
     <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center p-4 relative overflow-hidden">
       {/* Background Glow */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
+      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-96 h-96 bg-[#FF7315]/10 rounded-full blur-3xl pointer-events-none"></div>
 
       <div className="w-full max-w-xl space-y-6 relative z-10">
         {/* Header Branding */}
-        <div className="text-center space-y-2">
-          <div className="w-14 h-14 rounded-2xl bg-gradient-to-tr from-cyan-500 to-blue-600 flex items-center justify-center font-black text-2xl text-white shadow-xl shadow-cyan-500/25 mx-auto">
-            X
+        <div className="text-center space-y-3">
+          <div className="flex justify-center py-2">
+            <TriakLogo className="h-28 w-auto" />
           </div>
-          <h1 className="text-2xl font-black tracking-wide text-slate-100">XION-MANAGER</h1>
           <p className="text-xs text-slate-400">
-            Plataforma Central Multi-Sucursal y Sincronización POS
+            Plataforma Central Multi-Sucursal y Sincronización TRIAK POS
           </p>
         </div>
 

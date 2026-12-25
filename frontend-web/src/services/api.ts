@@ -2979,7 +2979,7 @@ export interface DeliveryNote {
 export const DEFAULT_PREFERENCES: SystemPreferences = {
   theme_mode: 'dark',
   font_size: 16,
-  primary_color: '#0891B2',
+  primary_color: '#FF7315',
   compact_mode: false,
   animations: true,
   high_contrast: false,

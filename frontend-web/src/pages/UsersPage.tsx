@@ -105,7 +105,7 @@ export const UsersPage: React.FC = () => {
   const currentUserId = currentUserStr ? JSON.parse(currentUserStr).id : null;
 
   const handleRevokeAccess = async (u: User) => {
-    if (window.confirm(`¿Estás seguro de que deseas quitarle el acceso al sistema a "${u.full_name}"?\n\nEl usuario no podrá iniciar sesión en Xion-Manager ni operar en cajas hasta que sea reactivado.`)) {
+    if (window.confirm(`¿Estás seguro de que deseas quitarle el acceso al sistema a "${u.full_name}"?\n\nEl usuario no podrá iniciar sesión en TRIAK Manager ni operar en cajas hasta que sea reactivado.`)) {
       try {
         await api.revokeUserAccess(u.id);
         setUsers(users.map(item => item.id === u.id ? { ...item, is_active: false, approval_status: 'REJECTED' } : item));

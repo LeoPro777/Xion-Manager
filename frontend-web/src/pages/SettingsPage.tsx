@@ -41,7 +41,7 @@ export const SettingsPage: React.FC = () => {
       });
       setSettings(updated);
       setExchangeRate(updated.current_exchange_rate_bs.toString());
-      setSuccessMsg('¡Tasa cambiaria y ajustes actualizados exitosamente! La nueva tasa ha sido transmitida en tiempo real a las terminales Xion-POS.');
+      setSuccessMsg('¡Tasa cambiaria y ajustes actualizados exitosamente! La nueva tasa ha sido transmitida en tiempo real a las terminales TRIAK POS.');
       setTimeout(() => setSuccessMsg(''), 5000);
     } catch (err: any) {
       alert(err?.message || 'Error al guardar la tasa cambiaria en el servidor.');
@@ -62,7 +62,7 @@ export const SettingsPage: React.FC = () => {
             <span>Configuraciones</span>
           </h3>
           <p className="text-[11px] sm:text-xs text-slate-400 hidden xs:block">
-            Establece la Tasa Oficial (Bs./USD) y parámetros fiscales sincronizados con Xion-POS
+            Establece la Tasa Oficial (Bs./USD) y parámetros fiscales sincronizados con TRIAK POS
           </p>
         </div>
 
@@ -172,7 +172,7 @@ export const SettingsPage: React.FC = () => {
                   <Monitor className="w-5 h-5" />
                 </div>
                 <div>
-                  <h4 className="text-sm font-bold text-slate-100">Sincronización Automática con Terminales Xion-POS</h4>
+                  <h4 className="text-sm font-bold text-slate-100">Sincronización Automática con Terminales TRIAK POS</h4>
                   <p className="text-xs text-slate-400">Transmite la tasa cambiaria actualizada en tiempo real a todas las cajas registradoras</p>
                 </div>
               </div>
@@ -191,7 +191,7 @@ export const SettingsPage: React.FC = () => {
             className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-xs shadow-lg shadow-cyan-500/20 transition-all flex items-center justify-center gap-2"
           >
             <Save className="w-4 h-4" />
-            <span>{saving ? 'Guardando y Transmitiendo Tasa...' : 'Guardar Cambios y Transmitir Tasa a Xion-POS'}</span>
+            <span>{saving ? 'Guardando y Transmitiendo Tasa...' : 'Guardar Cambios y Transmitir Tasa a TRIAK POS'}</span>
           </button>
         </form>
 
@@ -200,13 +200,13 @@ export const SettingsPage: React.FC = () => {
           <div className="glass-panel p-6 rounded-2xl border border-slate-800 space-y-4">
             <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
               <Shield className="w-4 h-4 text-cyan-400" />
-              Gobernanza de Tasa en Xion-Manager
+              Gobernanza de Tasa en TRIAK Manager
             </h4>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Al modificar la tasa cambiaria en Xion-Manager, el servidor emite una notificación de actualización a través del canal WebSocket (<code className="text-cyan-300">/ws/live-sync</code>).
+              Al modificar la tasa cambiaria en TRIAK Manager, el servidor emite una notificación de actualización a través del canal WebSocket (<code className="text-cyan-300">/ws/live-sync</code>).
             </p>
             <p className="text-xs text-slate-400 leading-relaxed">
-              Las terminales locales de <strong>Xion-POS</strong> actualizan automáticamente sus precios de venta en moneda local (Bs.) sin interrumpir las sesiones de caja abiertas.
+              Las terminales locales de <strong>TRIAK POS</strong> actualizan automáticamente sus precios de venta en moneda local (Bs.) sin interrumpir las sesiones de caja abiertas.
             </p>
 
             <div className="pt-3 border-t border-slate-800 text-[11px] text-slate-500 font-mono">

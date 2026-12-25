@@ -63,7 +63,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ onNavigateToPaymentRep
       <div className="glass-panel p-3.5 sm:p-4 rounded-xl sm:rounded-2xl border border-slate-800">
         <h3 className="text-sm sm:text-base font-bold text-slate-100 flex items-center gap-2">
           <CreditCard className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-400 shrink-0" />
-          <span>Mi Cuenta (Xion-Pay)</span>
+          <span>Mi Cuenta (TRIAK Pay)</span>
         </h3>
         <p className="text-[11px] sm:text-xs text-slate-400 hidden xs:block">
           Gestiona tu suscripción, licencias de sucursales, consumo de cajas registradoras y reporta tus pagos
@@ -219,7 +219,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ onNavigateToPaymentRep
                   className={`pb-3 px-4 text-xs font-bold border-b-2 transition-all ${paymentTab === 'card' ? 'border-cyan-400 text-cyan-400' : 'border-transparent text-slate-400'
                     }`}
                 >
-                  Tarjeta Inmediata (Xion-Pay)
+                  Tarjeta Inmediata (TRIAK Pay)
                 </button>
               </div>
 
@@ -234,7 +234,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ onNavigateToPaymentRep
                         Renovación de Suscripción (Pago Móvil / Transferencia)
                       </h5>
                       <p className="text-[11px] text-slate-400">
-                        Renueva tu licencia de Xion Manager con Pago Móvil, Transferencia VES, Zelle o Binance Pay.
+                        Renueva tu licencia de TRIAK Manager con Pago Móvil, Transferencia VES, Zelle o Binance Pay.
                       </p>
                     </div>
                   </div>
@@ -242,7 +242,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ onNavigateToPaymentRep
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] text-slate-300">
                     <div className="p-2.5 rounded-lg bg-slate-950/60 border border-slate-800/80">
                       <div className="flex items-center justify-between mb-0.5">
-                        <strong className="text-cyan-300 block">✓ Tasa Oficial Xion-Pay</strong>
+                        <strong className="text-cyan-300 block">✓ Tasa Oficial TRIAK Pay</strong>
                         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-bold">
                           Bs. {xionPayRate.toFixed(2)}
                         </span>
@@ -282,7 +282,7 @@ export const BillingPage: React.FC<BillingPageProps> = ({ onNavigateToPaymentRep
               ) : (
                 <div className="p-6 text-center space-y-3 bg-slate-900/40 rounded-xl border border-slate-800">
                   <ShieldCheck className="w-8 h-8 text-cyan-400 mx-auto" />
-                  <h5 className="text-sm font-bold text-slate-200">Pasarela Xion-Pay Segura</h5>
+                  <h5 className="text-sm font-bold text-slate-200">Pasarela TRIAK Pay Segura</h5>
                   <p className="text-xs text-slate-400 max-w-xs mx-auto">
                     Procesamiento de tarjetas de crédito y débito internacionales con acreditación instantánea.
                   </p>

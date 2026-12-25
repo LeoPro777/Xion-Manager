@@ -233,7 +233,7 @@ export const PreferencesPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Primary Color Presets (Copied from Xion-POS) */}
+              {/* Primary Color Presets (Copied from TRIAK POS) */}
               <div className="glass-panel p-6 rounded-2xl border border-slate-800 space-y-4">
                 <div>
                   <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
@@ -399,7 +399,7 @@ export const PreferencesPage: React.FC = () => {
 
                   <div>
                     <h4 className="text-base font-extrabold text-slate-100">
-                      Comercial Xion C.A. — Gestión Multi-Sucursal y Cajas POS
+                      Comercial TRIAK C.A. — Gestión Multi-Sucursal y Cajas POS
                     </h4>
                     <p className="text-sm text-slate-200 mt-1 leading-relaxed">
                       La tipografía de todo el sistema ahora escala de forma macro y armónica. Cada etiqueta, botón, título y descripción conserva su jerarquía sin desalinear columnas ni cortar texto.
@@ -505,7 +505,7 @@ export const PreferencesPage: React.FC = () => {
                 <div>
                   <h3 className="text-sm font-bold text-slate-100 flex items-center gap-2">
                     <Store className="w-4 h-4 text-cyan-400" />
-                    Paridad de Apariencia con Cajas Xion-POS
+                    Paridad de Apariencia con Cajas TRIAK POS
                   </h3>
                   <p className="text-xs text-slate-400">
                     Distribuye el esquema cromático y los parámetros ergonómicos a las terminales locales en su próxima sincronización
@@ -537,7 +537,7 @@ export const PreferencesPage: React.FC = () => {
                 <div className="p-3.5 rounded-xl bg-cyan-500/5 border border-cyan-500/20 text-xs text-slate-300 flex items-start gap-2.5">
                   <Info className="w-4 h-4 text-cyan-400 shrink-0 mt-0.5" />
                   <p>
-                    Las terminales Xion-POS recibirán estas directivas de estilo a través del webhook de configuración central en el próximo latido de sincronización (heartbeat).
+                    Las terminales TRIAK POS recibirán estas directivas de estilo a través del webhook de configuración central en el próximo latido de sincronización (heartbeat).
                   </p>
                 </div>
               </div>
@@ -583,7 +583,7 @@ export const PreferencesPage: React.FC = () => {
                 style={{ backgroundColor: prefs.primary_color }}
               >
                 <Zap className="w-3.5 h-3.5" />
-                <span>Cobrar con Xion-Pay</span>
+                <span>Cobrar con TRIAK Pay</span>
               </button>
             </div>
 

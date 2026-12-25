@@ -140,7 +140,7 @@ export const PaymentReportsPage: React.FC = () => {
             <h2 className="text-base sm:text-lg font-bold text-slate-100 flex items-center gap-2">
               <span>Gestión de Pagos de Suscripción</span>
               <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                Xion Pay
+                TRIAK Pay
               </span>
             </h2>
             <p className="text-[11px] sm:text-xs text-slate-400">

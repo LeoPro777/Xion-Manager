@@ -38,6 +38,7 @@ import {
 } from 'lucide-react';
 import { api, applySystemPreferences } from '../services/api';
 import { NotificationItem, Role, User } from '../types';
+import { TriakLogo } from '../components/TriakLogo';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -233,15 +234,8 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
         <div>
           {/* Logo Header */}
           <div className="px-4 h-16 border-b border-slate-800/70 flex items-center justify-between">
-            <div className="flex items-center gap-2.5 overflow-hidden">
-              <div className="w-8 h-8 shrink-0 rounded-lg bg-gradient-to-tr from-sky-500 to-cyan-400 flex items-center justify-center font-black text-sm text-slate-950">
-                X
-              </div>
-              {!isCollapsed && (
-                <h1 className="font-bold text-sm tracking-wider text-slate-100 truncate">
-                  XION MANAGER
-                </h1>
-              )}
+            <div className="flex items-center overflow-hidden py-1.5">
+              <TriakLogo className={isCollapsed ? 'h-9 w-9' : 'h-12 w-auto'} />
             </div>
             <button
               onClick={() => setIsCollapsed(!isCollapsed)}
@@ -304,7 +298,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
               </div>
               {!isCollapsed && (
                 <div className="truncate max-w-[130px]">
-                  <p className="text-xs font-semibold text-slate-200 truncate">Comercial Xion C.A.</p>
+                  <p className="text-xs font-semibold text-slate-200 truncate">Comercial TRIAK C.A.</p>
                   <p className="text-[11px] text-slate-500 truncate">{currentUser.branch_name || 'Principal - Xion'}</p>
                 </div>
               )}
@@ -334,7 +328,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
                 {tabTitles[activeTab] || 'Panel Principal'}
               </h1>
               <p className="text-[11px] text-slate-500 truncate hidden xs:block">
-                {activeTab === 'dashboard' ? `Resumen operativo · ${todayFormatted}` : (currentUser.branch_name || 'Comercial Xion C.A.')}
+                {activeTab === 'dashboard' ? `Resumen operativo · ${todayFormatted}` : (currentUser.branch_name || 'Comercial TRIAK C.A.')}
               </p>
             </div>
           </div>
@@ -441,7 +435,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
               )}
             </div>
 
-            {/* 6. Tuerca de Configuración General con Menú Desplegable (Xion-POS Parity) */}
+            {/* 6. Tuerca de Configuración General con Menú Desplegable (TRIAK POS Parity) */}
             <div className="relative" ref={settingsMenuRef}>
               <button
                 onClick={() => {
@@ -546,7 +540,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
               </h2>
 
               <p className="text-xs sm:text-sm text-slate-300 mb-4 max-w-md">
-                Tu suscripción comercial en Xion-Pay no se encuentra activa o está congelada.
+                Tu suscripción comercial en TRIAK Pay no se encuentra activa o está congelada.
               </p>
 
               <div className="w-full p-4 rounded-xl bg-rose-950/40 border border-rose-500/20 text-left text-xs text-rose-300/90 mb-6 max-w-md space-y-2">
@@ -584,7 +578,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
                       <AlertTriangle className="w-5 h-5" />
                     </div>
                     <div>
-                      <p className="text-xs font-bold text-rose-200">Servicio suspendido en Xion-Pay.</p>
+                      <p className="text-xs font-bold text-rose-200">Servicio suspendido en TRIAK Pay.</p>
                       <p className="text-[11px] text-rose-400/80">Estás en el módulo habilitado para consignar tu pago y reactivar tus licencias.</p>
                     </div>
                   </div>
@@ -661,7 +655,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
                   </div>
                   <div>
                     <h3 className="font-bold text-sm text-slate-100">Centro de Ayuda y Soporte</h3>
-                    <p className="text-[11px] text-slate-400">Ecosistema Xion-Manager & Xion-POS</p>
+                    <p className="text-[11px] text-slate-400">Ecosistema TRIAK Manager & TRIAK POS</p>
                   </div>
                 </div>
                 <button onClick={() => setShowHelpModal(false)} className="text-slate-400 hover:text-white">
@@ -691,7 +685,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
                 </div>
 
                 <div className="p-3 rounded-xl bg-cyan-500/5 border border-cyan-500/20 text-slate-300 text-[11px]">
-                  <strong>Versión actual:</strong> Xion-Manager v1.0.0-rc2 | Xion-POS Sync Hub v1.0
+                  <strong>Versión actual:</strong> TRIAK Manager v1.0.0-rc2 | TRIAK POS Sync Hub v1.0
                 </div>
               </div>
 

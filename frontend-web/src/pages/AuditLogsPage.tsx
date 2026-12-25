@@ -58,7 +58,7 @@ export const AuditLogsPage: React.FC = () => {
               <Lock className="w-4 h-4 text-cyan-400" />
               Historial de Turnos, Arqueos Ciegos y Descuadres
             </h4>
-            <span className="text-xs text-slate-400">Datos sincronizados desde Xion-POS Hub</span>
+            <span className="text-xs text-slate-400">Datos sincronizados desde TRIAK POS Hub</span>
           </div>
 
           <table className="w-full text-left text-sm text-slate-300">

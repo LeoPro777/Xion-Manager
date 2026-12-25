@@ -15,7 +15,7 @@ export const QrCodeSvg: React.FC<QrCodeSvgProps> = ({
   value,
   size = 200,
   className = '',
-  logoText = 'X'
+  logoText = 'T'
 }) => {
   const matrix = useMemo(() => {
     const matrixSize = 25; // Versión 2 QR (25x25)

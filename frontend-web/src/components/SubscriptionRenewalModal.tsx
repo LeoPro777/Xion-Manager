@@ -318,7 +318,7 @@ export const SubscriptionRenewalModal: React.FC<SubscriptionRenewalModalProps> =
     try {
       const destLabel = activeAccount
         ? `${activeAccount.bank_name || activeAccount.method.toUpperCase()} - ${activeAccount.account_holder}`
-        : 'Xion Pay Oficial';
+        : 'TRIAK Pay Oficial';
 
       // Subir primero el comprobante a Supabase Storage a través de FastAPI
       let finalReceiptUrl: string | undefined = receiptPreview || undefined;
@@ -349,7 +349,7 @@ export const SubscriptionRenewalModal: React.FC<SubscriptionRenewalModalProps> =
         exchange_rate: rate,
         payment_date: paymentDate,
         receipt_url: finalReceiptUrl,
-        notes: notes.trim() ? `[Suscripción ${currentPlan.name}] ${notes.trim()}` : `[Suscripción Xion Manager - ${currentPlan.name}]`
+        notes: notes.trim() ? `[Suscripción ${currentPlan.name}] ${notes.trim()}` : `[Suscripción TRIAK Manager - ${currentPlan.name}]`
       };
 
       const result = await api.createPaymentReport(payload);
@@ -381,11 +381,11 @@ export const SubscriptionRenewalModal: React.FC<SubscriptionRenewalModalProps> =
               <h3 className="text-sm sm:text-base font-bold text-white flex items-center gap-2">
                 <span>Formulario de Pagos</span>
                 <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40">
-                  Xion-Pay
+                  TRIAK Pay
                 </span>
               </h3>
               <p className="text-[11px] text-slate-400">
-                Paga tu plan de Xion Manager y sincroniza tus sucursales y cajas POS
+                Paga tu plan de TRIAK Manager y sincroniza tus sucursales y cajas POS
               </p>
             </div>
           </div>
@@ -550,7 +550,7 @@ export const SubscriptionRenewalModal: React.FC<SubscriptionRenewalModalProps> =
 
                         {/* Plan Limits */}
                         <p className="text-[11px] text-slate-400 mb-3 min-h-[32px] line-clamp-2">
-                          {plan.description || 'Plan oficial Xion-Pay con sincronización para puntos de venta.'}
+                          {plan.description || 'Plan oficial TRIAK Pay con sincronización para puntos de venta.'}
                         </p>
 
                         <div className="space-y-1 py-2 border-y border-slate-800/80 text-[11px] text-slate-300">
@@ -624,7 +624,7 @@ export const SubscriptionRenewalModal: React.FC<SubscriptionRenewalModalProps> =
                     {currentPlan.name} · {cycleLabels[billingCycle]}
                   </div>
                   <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                    Tasa Oficial Xion-Pay: Bs. {rate.toFixed(2)} / USD
+                    Tasa Oficial TRIAK Pay: Bs. {rate.toFixed(2)} / USD
                   </div>
                 </div>
 
@@ -1083,7 +1083,7 @@ export const SubscriptionRenewalModal: React.FC<SubscriptionRenewalModalProps> =
                 </span>
                 <h4 className="text-lg font-bold text-white pt-1">¡Comprobante Registrado con Éxito!</h4>
                 <p className="text-xs text-slate-300 max-w-sm mx-auto">
-                  Tu reporte ha sido enviado al equipo administrativo de Xion-Pay. Mientras el pago es conciliado, dispones de una prórroga de contingencia operativa de 24 a 48 horas.
+                  Tu reporte ha sido enviado al equipo administrativo de TRIAK Pay. Mientras el pago es conciliado, dispones de una prórroga de contingencia operativa de 24 a 48 horas.
                 </p>
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
                   <ShieldCheck className="w-3.5 h-3.5" />

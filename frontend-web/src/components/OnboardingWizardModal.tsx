@@ -168,7 +168,7 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
           {
             id: 'plan-basic',
             code: 'BASIC',
-            name: 'Plan Básico (Xion-Pay)',
+            name: 'Plan Básico (TRIAK Pay)',
             description: 'Ideal para pequeños comercios y negocios iniciales',
             max_branches: 1,
             max_cash_registers: 1,
@@ -180,7 +180,7 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
           {
             id: 'plan-pro',
             code: 'PRO',
-            name: 'Plan Profesional (Xion-Pay)',
+            name: 'Plan Profesional (TRIAK Pay)',
             description: 'Negocios consolidados con control multisucursal y cajas simultáneas',
             max_branches: 3,
             max_cash_registers: 5,
@@ -315,14 +315,14 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
 
   const handleShareWhatsApp = () => {
     if (!staffPairingCode) return;
-    const text = `Hola, solicito acceso a Xion Manager. Mi código de vinculación numérico es: ${staffPairingCode}`;
+    const text = `Hola, solicito acceso a TRIAK Manager. Mi código de vinculación numérico es: ${staffPairingCode}`;
     const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`;
     window.open(url, '_blank');
   };
 
   const handleCopyShareText = () => {
     if (!staffPairingCode) return;
-    const text = `Hola, solicito acceso a Xion Manager. Mi código de vinculación numérico es: ${staffPairingCode}`;
+    const text = `Hola, solicito acceso a TRIAK Manager. Mi código de vinculación numérico es: ${staffPairingCode}`;
     navigator.clipboard.writeText(text);
     setIsCopiedShare(true);
     setTimeout(() => setIsCopiedShare(false), 2500);
@@ -595,7 +595,7 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
             <div>
               <div className="flex items-center gap-1.5 sm:gap-2">
                 <span className="text-[9px] sm:text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                  Bienvenido a Xion-Manager
+                  Bienvenido a TRIAK Manager
                 </span>
                 {(step === 'STAFF_PAIRING' || step === 'COLLABORATOR_BASIC_INFO') && (
                   <span className="text-[9px] sm:text-[10px] font-bold px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
@@ -679,7 +679,7 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
                   Bienvenido al Ecosistema Xion
                 </span>
                 <h3 className="text-lg sm:text-xl font-black text-white">
-                  ¿Cómo deseas ingresar a Xion Manager?
+                  ¿Cómo deseas ingresar a TRIAK Manager?
                 </h3>
                 <p className="text-xs text-slate-400">
                   Selecciona si eres el Dueño de la empresa o un Colaborador. El formulario de Dueño es obligatorio para configurar el comercio; si eres colaborador, emitirás un código numérico de 6 dígitos para que el dueño te autorice.

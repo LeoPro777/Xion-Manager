@@ -4,76 +4,82 @@
 
 @layer base {
   :root {
-    --brand-primary: #0891b2;
-    --brand-primary-rgb: 8, 145, 178;
-    --brand-primary-foreground: #ffffff;
+    /* TRIAK Official Brand Tokens */
+    --triak-orange: #FF7315;
+    --triak-pos-cyan: #00A3FF;
+    --triak-black: #000000;
+    --triak-white: #FFFFFF;
 
-    /* Light Theme Cyan/Teal Palette - High WCAG Contrast on Light Backgrounds */
-    --cyan-50: #f0fdfa;
-    --cyan-100: #ccfbf1;
-    --cyan-200: #99f6e4;
-    --cyan-300: #0d9488;
-    --cyan-400: #0891b2; /* WCAG AA compliant on light background (4.6:1) */
-    --cyan-500: #0e7490;
-    --cyan-600: #155e75;
-    --cyan-700: #164e63;
-    --cyan-800: #115e59;
-    --cyan-900: #134e4a;
+    --brand-primary: #FF7315;
+    --brand-primary-rgb: 255, 115, 21;
+    --brand-primary-foreground: #FFFFFF;
 
-    /* Light Theme Slate Palette: Deep Obsidian & Dark Ink Text for Maximum Contrast */
-    --slate-50-rgb: 0, 0, 0;         /* Pure pitch black (#000000) */
-    --slate-100-rgb: 10, 15, 26;     /* Deep black ink headings (#0A0F1A) - 18.2:1 */
-    --slate-200-rgb: 15, 23, 42;     /* High contrast body text (#0F172A) - 15.8:1 */
-    --slate-300-rgb: 30, 41, 59;     /* Dark charcoal secondary labels (#1E293B) - 12.6:1 */
-    --slate-400-rgb: 45, 55, 72;     /* Dark slate captions (#2D3748) - 9.8:1 (WCAG AAA) */
-    --slate-500-rgb: 55, 65, 81;     /* Dark readable hints (#374151) - 8.5:1 (WCAG AAA) */
-    --slate-600-rgb: 100, 116, 139;  /* Dividers & inactive controls (#64748B) */
-    --slate-700-rgb: 160, 175, 195;  /* Active/Hover borders */
-    --slate-800-rgb: 203, 213, 225;  /* Defined, crisp borders (#CBD5E1) - 3.1:1 */
+    /* Light Theme TRIAK Manager Orange Accent Scale (High WCAG Contrast on Light Backgrounds) */
+    --cyan-50: #fff7ed;
+    --cyan-100: #ffedd5;
+    --cyan-200: #fed7aa;
+    --cyan-300: #fb923c;
+    --cyan-400: #ea580c;
+    --cyan-500: #FF7315;
+    --cyan-600: #dc5b08;
+    --cyan-700: #c2410c;
+    --cyan-800: #9a3412;
+    --cyan-900: #7c2d12;
+
+    /* Light Theme Neutral Palette (#FFFFFF / #F8F9FA + Pure Black Wordmark Contrast) */
+    --slate-50-rgb: 0, 0, 0;         /* Pure Black (#000000) */
+    --slate-100-rgb: 10, 10, 10;     /* Deep obsidian ink headings */
+    --slate-200-rgb: 23, 23, 23;     /* High contrast body text */
+    --slate-300-rgb: 38, 38, 38;     /* Dark charcoal secondary labels */
+    --slate-400-rgb: 64, 64, 64;     /* Dark neutral captions */
+    --slate-500-rgb: 82, 82, 82;     /* Readable hints */
+    --slate-600-rgb: 115, 115, 115;  /* Dividers & inactive controls */
+    --slate-700-rgb: 163, 163, 163;  /* Active/Hover borders */
+    --slate-800-rgb: 212, 212, 216;  /* Defined, crisp borders */
     --slate-900-rgb: 255, 255, 255;  /* Clean pure white card surface (#FFFFFF) */
-    --slate-950-rgb: 248, 250, 252;  /* High-contrast canvas background (#F8FAFC) */
+    --slate-950-rgb: 248, 249, 250;  /* Official Light Canvas (#F8F9FA) */
 
     --glass-panel-bg: rgba(255, 255, 255, 0.98);
-    --glass-panel-border: rgba(203, 213, 225, 0.85);
-    --glass-panel-shadow: 0 4px 20px -2px rgba(15, 23, 42, 0.07), 0 2px 6px -1px rgba(15, 23, 42, 0.04);
+    --glass-panel-border: rgba(212, 212, 216, 0.85);
+    --glass-panel-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.06), 0 2px 6px -1px rgba(0, 0, 0, 0.04);
     --glass-card-bg: rgba(255, 255, 255, 1);
-    --glass-card-border: rgba(203, 213, 225, 0.75);
-    --glass-card-shadow: 0 2px 8px -1px rgba(15, 23, 42, 0.05);
+    --glass-card-border: rgba(212, 212, 216, 0.75);
+    --glass-card-shadow: 0 2px 8px -1px rgba(0, 0, 0, 0.04);
 
     color-scheme: light;
   }
 
   .dark {
-    /* Minimalist Professional Dark Palette (Deep Matte Obsidian + Hairline Borders + Subtle Cyan Accent) */
-    --cyan-50: #ecfeff;
-    --cyan-100: #cffafe;
-    --cyan-200: #a5f3fc;
-    --cyan-300: #67e8f9;
-    --cyan-400: #38bdf8;
-    --cyan-500: #0ea5e9;
-    --cyan-600: #0284c7;
-    --cyan-700: #0369a1;
-    --cyan-800: #075985;
-    --cyan-900: #0c4a6e;
+    /* Official TRIAK Manager Dark Palette (#0D0D0D / #121212 + Hairline Borders + TRIAK Orange #FF7315) */
+    --cyan-50: #fff7ed;
+    --cyan-100: #ffedd5;
+    --cyan-200: #fed7aa;
+    --cyan-300: #fdba74;
+    --cyan-400: #FF7315;
+    --cyan-500: #FF7315;
+    --cyan-600: #e5620c;
+    --cyan-700: #c2410c;
+    --cyan-800: #9a3412;
+    --cyan-900: #7c2d12;
 
-    --slate-50-rgb: 248, 250, 252;
-    --slate-100-rgb: 241, 245, 249;  /* Crisp off-white headings */
-    --slate-200-rgb: 226, 232, 240;  /* Primary body text */
-    --slate-300-rgb: 203, 213, 225;  /* Secondary labels */
-    --slate-400-rgb: 148, 163, 184;  /* Muted metadata */
-    --slate-500-rgb: 100, 116, 139;  /* Section headers & subtle hints */
-    --slate-600-rgb: 71, 85, 105;    /* Subtle dividers */
-    --slate-700-rgb: 38, 49, 68;     /* Hover borders */
-    --slate-800-rgb: 26, 34, 48;     /* Hairline card borders (#1A2230) */
-    --slate-900-rgb: 15, 20, 31;     /* Matte card surface (#0F141F) */
-    --slate-950-rgb: 9, 13, 22;      /* Deep matte canvas (#090D16) */
+    --slate-50-rgb: 255, 255, 255;   /* Pure White (#FFFFFF) */
+    --slate-100-rgb: 245, 245, 245;  /* Crisp off-white headings */
+    --slate-200-rgb: 229, 229, 229;  /* Primary body text */
+    --slate-300-rgb: 212, 212, 212;  /* Secondary labels */
+    --slate-400-rgb: 163, 163, 163;  /* Muted metadata */
+    --slate-500-rgb: 115, 115, 115;  /* Section headers & subtle hints */
+    --slate-600-rgb: 82, 82, 82;     /* Subtle dividers */
+    --slate-700-rgb: 48, 48, 48;     /* Hover borders */
+    --slate-800-rgb: 34, 34, 34;     /* Hairline card borders (#222222) */
+    --slate-900-rgb: 18, 18, 18;     /* Official Dark Surface (#121212) */
+    --slate-950-rgb: 13, 13, 13;     /* Official Dark Canvas (#0D0D0D) */
 
-    --glass-panel-bg: #0E131E;
-    --glass-panel-border: rgba(255, 255, 255, 0.075);
-    --glass-panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
-    --glass-card-bg: #111724;
-    --glass-card-border: rgba(255, 255, 255, 0.07);
-    --glass-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+    --glass-panel-bg: #121212;
+    --glass-panel-border: rgba(255, 255, 255, 0.08);
+    --glass-panel-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --glass-card-bg: #161616;
+    --glass-card-border: rgba(255, 255, 255, 0.075);
+    --glass-card-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 
     color-scheme: dark;
   }
@@ -156,8 +162,8 @@ input::placeholder, textarea::placeholder {
 }
 
 input:focus, select:focus, textarea:focus {
-  border-color: var(--cyan-400, #22d3ee) !important;
-  box-shadow: 0 0 0 1px var(--cyan-400, #22d3ee) !important;
+  border-color: var(--triak-orange, #FF7315) !important;
+  box-shadow: 0 0 0 1px var(--triak-orange, #FF7315) !important;
   outline: none;
 }
 
