@@ -659,6 +659,8 @@ class CompanyInfoSchema(BaseModel):
     phone: Optional[str] = None
     email: Optional[str] = None
     address: Optional[str] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
 
     @field_validator("tax_id")
     @classmethod

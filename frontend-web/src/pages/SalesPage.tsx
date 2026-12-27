@@ -474,7 +474,7 @@ export const SalesPage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Desglose Split-Tender */}
+              {/* Desglose Varios pagos */}
               <div>
                 <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">Desglose de Pagos (Multi-Método)</h4>
                 <div className="border border-slate-800 rounded-xl overflow-hidden">
@@ -693,7 +693,7 @@ export const SalesPage: React.FC = () => {
                   onChange={(e) => setRestockItems(e.target.checked)}
                   className="w-4 h-4 rounded border-slate-700 text-rose-600 focus:ring-rose-500 bg-slate-950"
                 />
-                Restituir productos al inventario físico (Kardex IN tipo RETURN)
+                Restituir productos al inventario físico (inventario IN tipo RETURN)
               </label>
             </div>
 

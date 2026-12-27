@@ -382,7 +382,7 @@ export const PaymentMethodsPage: React.FC = () => {
                 Configuración de Billetes (Efectivo)
               </h4>
               <p className="text-[11px] text-slate-400">
-                Denominaciones válidas para pagos en efectivo, vueltos y arqueo bimonetario en TRIAK POS
+                Denominaciones válidas para pagos en efectivo, vueltos y arqueo USD y Bs en TRIAK POS
               </p>
             </div>
           </div>

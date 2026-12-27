@@ -31,7 +31,7 @@ export const ClientsPage: React.FC = () => {
   const [creditLimitWarning, setCreditLimitWarning] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
 
-  // Modal: Historial CxC / Ledger & Abonos
+  // Modal: Historial Por cobrar / Ledger & Abonos
   const [selectedClientForLedger, setSelectedClientForLedger] = useState<Client | null>(null);
   const [ledgerItems, setLedgerItems] = useState<ClientReceivableLedgerItem[]>([]);
   const [loadingLedger, setLoadingLedger] = useState<boolean>(false);
@@ -294,7 +294,7 @@ export const ClientsPage: React.FC = () => {
             <div>
               <h1 className="text-2xl font-bold text-white tracking-tight">Directorio de Clientes y Créditos</h1>
               <p className="text-xs sm:text-sm text-slate-400">
-                Gestión de cartera, cuentas por cobrar (CxC), límites de crédito y libros contables de deuda.
+                Gestión de cartera, cuentas por cobrar (Por cobrar), límites de crédito y libros contables de deuda.
               </p>
             </div>
           </div>
@@ -345,10 +345,10 @@ export const ClientsPage: React.FC = () => {
           </div>
         </div>
 
-        {/* KPI 3: Deuda Total en CxC */}
+        {/* KPI 3: Deuda Total en Por cobrar */}
         <div className="p-4 rounded-2xl bg-slate-900/60 border border-slate-800/80 backdrop-blur-sm relative overflow-hidden group hover:border-slate-700 transition-all">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-400">Deuda Total CxC</span>
+            <span className="text-xs font-semibold text-slate-400">Deuda Total Por cobrar</span>
             <div className="p-2 rounded-xl bg-rose-500/10 text-rose-400">
               <DollarSign className="w-4 h-4" />
             </div>
@@ -890,7 +890,7 @@ export const ClientsPage: React.FC = () => {
             <div className="flex-1 overflow-y-auto space-y-2 pr-1">
               <div className="text-xs font-bold text-slate-400 mb-2 flex items-center gap-1">
                 <History className="w-3.5 h-3.5 text-cyan-400" />
-                <span>Libro Contable de Movimientos (CxC Ledger)</span>
+                <span>Libro Contable de Movimientos (Por cobrar Ledger)</span>
               </div>
 
               {loadingLedger ? (

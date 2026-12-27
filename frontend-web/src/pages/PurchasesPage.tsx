@@ -90,7 +90,7 @@ export const PurchasesPage: React.FC = () => {
   const [formSupCategory, setFormSupCategory] = useState('Alimentos y Bebidas');
   const [formSupTerms, setFormSupTerms] = useState('15');
 
-  // Pillar 4: Supplier Payables Ledger (CxP) Modal
+  // Pillar 4: Supplier Payables Ledger (Por pagar) Modal
   const [showLedgerModal, setShowLedgerModal] = useState(false);
   const [selectedLedgerSupplier, setSelectedLedgerSupplier] = useState<SupplierItem | null>(null);
   const [ledgerEntries, setLedgerEntries] = useState<SupplierPayableLedgerItem[]>([]);
@@ -261,7 +261,7 @@ export const PurchasesPage: React.FC = () => {
       setProducts(updatedProds);
 
       setActiveTab('history');
-      alert(`¡Entrada de lote liquidada exitosamente!\n\nFactura: ${generatedInvoice}\nTotal: $${totalCartUSD.toFixed(2)} USD\nEl inventario ha sido actualizado en Kardex y los costos ponderados fueron registrados.`);
+      alert(`¡Entrada de lote liquidada exitosamente!\n\nFactura: ${generatedInvoice}\nTotal: $${totalCartUSD.toFixed(2)} USD\nEl inventario ha sido actualizado en inventario y los costos ponderados fueron registrados.`);
     } catch (err: any) {
       alert(err?.message || 'Error al procesar la entrada de compra.');
     } finally {
@@ -288,7 +288,7 @@ export const PurchasesPage: React.FC = () => {
     }
   };
 
-  // Open Supplier Ledger (CxP)
+  // Open Supplier Ledger (Por pagar)
   const handleOpenSupplierLedger = async (sup: SupplierItem) => {
     setSelectedLedgerSupplier(sup);
     setIsLoadingLedger(true);
@@ -297,7 +297,7 @@ export const PurchasesPage: React.FC = () => {
       const entries = await api.getSupplierLedger(sup.id);
       setLedgerEntries(entries);
     } catch (err) {
-      console.error('Error al cargar movimientos contables CxP:', err);
+      console.error('Error al cargar movimientos contables Por pagar:', err);
     } finally {
       setIsLoadingLedger(false);
     }
@@ -1240,7 +1240,7 @@ export const PurchasesPage: React.FC = () => {
                   disabled={isSubmitting}
                   className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold shadow-lg shadow-blue-500/20 disabled:opacity-50"
                 >
-                  {isSubmitting ? 'Asentando en Kardex...' : 'Confirmar e Ingresar a Kardex'}
+                  {isSubmitting ? 'Asentando en inventario...' : 'Confirmar e Ingresar a inventario'}
                 </button>
               </div>
             </form>
@@ -1499,7 +1499,7 @@ export const PurchasesPage: React.FC = () => {
                           <button
                             onClick={() => handleOpenSupplierLedger(s)}
                             className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 text-slate-300 hover:text-emerald-400 hover:border-emerald-500/40 transition-all"
-                            title="Ver Estado de Cuenta / Historial CxP"
+                            title="Ver Estado de Cuenta / Historial Por pagar"
                           >
                             <FileText className="w-3.5 h-3.5" />
                           </button>
@@ -1755,7 +1755,7 @@ export const PurchasesPage: React.FC = () => {
         </div>
       )}
 
-      {/* MODAL 4: Supplier Payables Ledger (Estado de Cuenta CxP) */}
+      {/* MODAL 4: Supplier Payables Ledger (Estado de Cuenta Por pagar) */}
       {showLedgerModal && selectedLedgerSupplier && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="glass-panel w-full max-w-2xl p-6 rounded-2xl border border-slate-800 space-y-4 max-h-[90vh] overflow-y-auto">
@@ -1791,14 +1791,14 @@ export const PurchasesPage: React.FC = () => {
                   {ledgerEntries.length}
                 </div>
                 <div className="text-[10px] text-emerald-400 font-semibold">
-                  Libro Mayor Contable en Línea
+                  Estado de cuenta Contable en Línea
                 </div>
               </div>
             </div>
 
             {/* Ledger Transactions Table */}
             <div className="space-y-2 text-xs">
-              <div className="font-bold text-slate-200">Historial de Cargos y Abonos (CxP):</div>
+              <div className="font-bold text-slate-200">Historial de Cargos y Abonos (Por pagar):</div>
 
               {isLoadingLedger ? (
                 <div className="text-center py-8 text-slate-400">Cargando movimientos contables...</div>

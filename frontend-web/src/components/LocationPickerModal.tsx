@@ -2,15 +2,16 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
-  Search,
   MapPin,
   Navigation,
   X,
   Check,
   Loader2,
   Plus,
-  Minus
+  Minus,
+  Link2,
 } from 'lucide-react';
+import { parseGoogleMapsCoords } from '../utils/googleMapsParser';
 
 export interface LocationResult {
   lat: number;
@@ -28,9 +29,6 @@ export interface LocationPickerModalProps {
   title?: string;
 }
 
-import { placesService, PlaceResult } from '../services/geo/placesService';
-
-
 export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   isOpen,
   onClose,
@@ -38,30 +36,58 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   initialLat,
   initialLng,
   initialAddress,
-  title = 'Ubicación del Negocio',
+  title = 'Ubicación',
 }) => {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapInstanceRef = useRef<L.Map | null>(null);
-  const searchTimeoutRef = useRef<number | null>(null);
 
-  const defaultLat = Number.isFinite(initialLat) && initialLat !== 0 ? initialLat! : 10.6417;
-  const defaultLng = Number.isFinite(initialLng) && initialLng !== 0 ? initialLng! : -71.6125;
+  const hasSavedInitial =
+    Number.isFinite(initialLat) &&
+    Number.isFinite(initialLng) &&
+    initialLat !== 0 &&
+    initialLng !== 0;
 
   const [coords, setCoords] = useState<{ lat: number; lng: number }>({
-    lat: defaultLat,
-    lng: defaultLng,
+    lat: hasSavedInitial ? initialLat! : 10.6417,
+    lng: hasSavedInitial ? initialLng! : -71.6125,
   });
-  const [searchQuery, setSearchQuery] = useState(initialAddress || '');
-  const [suggestions, setSuggestions] = useState<PlaceResult[]>([]);
-  const [isSearching, setIsSearching] = useState(false);
   const [isLocating, setIsLocating] = useState(false);
   const [isMapMoving, setIsMapMoving] = useState(false);
-  const [selectedAddress, setSelectedAddress] = useState<string>(initialAddress || '');
-  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [mapsLink, setMapsLink] = useState('');
+  const [linkStatus, setLinkStatus] = useState<'idle' | 'ok' | 'error'>('idle');
+  const [locationError, setLocationError] = useState<string | null>(null);
 
-  const isValidCoords = Number.isFinite(coords.lat) && Number.isFinite(coords.lng) && (coords.lat !== 0 || coords.lng !== 0);
+  const isValidCoords =
+    Number.isFinite(coords.lat) &&
+    Number.isFinite(coords.lng) &&
+    (coords.lat !== 0 || coords.lng !== 0);
 
-  // Initialize or reset map whenever modal opens
+  const handleUseCurrentLocation = useCallback(() => {
+    if (!navigator.geolocation) {
+      setLocationError('Tu navegador no permite obtener la ubicación.');
+      return;
+    }
+
+    setIsLocating(true);
+    setLocationError(null);
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setIsLocating(false);
+        const { latitude, longitude } = pos.coords;
+        setCoords({ lat: latitude, lng: longitude });
+        if (mapInstanceRef.current) {
+          mapInstanceRef.current.setView([latitude, longitude], 17, { animate: true });
+        }
+      },
+      () => {
+        setIsLocating(false);
+        setLocationError('Activa el permiso de ubicación en tu navegador.');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  }, []);
+
   useEffect(() => {
     if (!isOpen) {
       if (mapInstanceRef.current) {
@@ -71,13 +97,12 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
       return;
     }
 
-    const startLat = Number.isFinite(initialLat) && initialLat !== 0 ? initialLat! : 10.6417;
-    const startLng = Number.isFinite(initialLng) && initialLng !== 0 ? initialLng! : -71.6125;
+    const startLat = hasSavedInitial ? initialLat! : 10.6417;
+    const startLng = hasSavedInitial ? initialLng! : -71.6125;
     setCoords({ lat: startLat, lng: startLng });
-    setSearchQuery(initialAddress || '');
-    setSelectedAddress(initialAddress || '');
-    setSuggestions([]);
-    setGpsError(null);
+    setMapsLink('');
+    setLinkStatus('idle');
+    setLocationError(null);
 
     const timer = setTimeout(() => {
       if (!mapContainerRef.current) return;
@@ -94,125 +119,63 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
 
       L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         maxZoom: 19,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
       }).addTo(map);
 
-      // Event handlers for fixed center pin (Uber/Rappi style)
-      map.on('movestart', () => {
-        setIsMapMoving(true);
-      });
-
+      map.on('movestart', () => setIsMapMoving(true));
       map.on('move', () => {
-        const center = map.getCenter();
-        setCoords({ lat: center.lat, lng: center.lng });
+        const c = map.getCenter();
+        setCoords({ lat: c.lat, lng: c.lng });
       });
-
       map.on('moveend', () => {
         setIsMapMoving(false);
-        const center = map.getCenter();
-        setCoords({ lat: center.lat, lng: center.lng });
-      });
-
-      map.on('dragend', () => {
-        setIsMapMoving(false);
-        const center = map.getCenter();
-        setCoords({ lat: center.lat, lng: center.lng });
+        const c = map.getCenter();
+        setCoords({ lat: c.lat, lng: c.lng });
       });
 
       mapInstanceRef.current = map;
       map.invalidateSize();
-    }, 150);
+
+      // Si no hay ubicación previa guardada, centrar automáticamente en la ubicación actual del dispositivo
+      if (!hasSavedInitial && navigator.geolocation) {
+        setIsLocating(true);
+        navigator.geolocation.getCurrentPosition(
+          (pos) => {
+            setIsLocating(false);
+            const { latitude, longitude } = pos.coords;
+            setCoords({ lat: latitude, lng: longitude });
+            map.setView([latitude, longitude], 17, { animate: true });
+          },
+          () => setIsLocating(false),
+          { enableHighAccuracy: true, timeout: 8000 }
+        );
+      }
+    }, 120);
 
     return () => {
       clearTimeout(timer);
-      if (searchTimeoutRef.current) clearTimeout(searchTimeoutRef.current);
       if (mapInstanceRef.current) {
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
       }
     };
-  }, [isOpen, initialLat, initialLng, initialAddress]);
+  }, [isOpen, initialLat, initialLng, hasSavedInitial]);
 
-  // Priority Button: Geolocation GPS
-  const handleUseCurrentLocation = useCallback(() => {
-    if (!navigator.geolocation) {
-      setGpsError('La geolocalización no está soportada por su navegador.');
+  const handleApplyMapsLink = (value: string) => {
+    setMapsLink(value);
+    setLocationError(null);
+    if (!value.trim()) {
+      setLinkStatus('idle');
       return;
     }
-
-    setIsLocating(true);
-    setGpsError(null);
-
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setIsLocating(false);
-        const { latitude, longitude } = pos.coords;
-        setCoords({ lat: latitude, lng: longitude });
-
-        if (mapInstanceRef.current) {
-          mapInstanceRef.current.setView([latitude, longitude], 17, { animate: true });
-        }
-      },
-      (err) => {
-        setIsLocating(false);
-        if (err.code === err.PERMISSION_DENIED) {
-          setGpsError('Permiso de GPS denegado. Habilita el acceso en tu navegador.');
-        } else {
-          setGpsError('No se pudo obtener la señal GPS.');
-        }
-      },
-      {
-        enableHighAccuracy: true,
-        timeout: 10000,
-        maximumAge: 0,
+    const parsed = parseGoogleMapsCoords(value);
+    if (parsed) {
+      setCoords(parsed);
+      setLinkStatus('ok');
+      if (mapInstanceRef.current) {
+        mapInstanceRef.current.setView([parsed.lat, parsed.lng], 17, { animate: true });
       }
-    );
-  }, []);
-
-  // Autocomplete search via decoupled GeoProvider (OSM/Google Strategy)
-  const handleSearchChange = (value: string) => {
-    setSearchQuery(value);
-    setGpsError(null);
-
-    if (searchTimeoutRef.current) {
-      clearTimeout(searchTimeoutRef.current);
-    }
-
-    const trimmed = value.trim();
-    if (trimmed.length < 3) {
-      setSuggestions([]);
-      setIsSearching(false);
-      return;
-    }
-
-    setIsSearching(true);
-    searchTimeoutRef.current = window.setTimeout(async () => {
-      try {
-        const results = await placesService.searchPlaces(trimmed, { 
-          limit: 5,
-          lat: coords.lat,
-          lng: coords.lng
-        });
-        setSuggestions(results || []);
-      } catch {
-        setSuggestions([]);
-      } finally {
-        setIsSearching(false);
-      }
-    }, 400);
-  };
-
-  const handleSelectSuggestion = (place: PlaceResult) => {
-    const lat = place.location.lat;
-    const lng = place.location.lng;
-
-    setSearchQuery(place.name || place.formattedAddress.split(',')[0]);
-    setSelectedAddress(place.formattedAddress);
-    setSuggestions([]);
-    setCoords({ lat, lng });
-
-    if (mapInstanceRef.current) {
-      mapInstanceRef.current.setView([lat, lng], 17, { animate: true });
+    } else {
+      setLinkStatus('error');
     }
   };
 
@@ -221,7 +184,7 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
     onConfirm({
       lat: coords.lat,
       lng: coords.lng,
-      address: selectedAddress || searchQuery || undefined,
+      address: initialAddress || undefined,
     });
     onClose();
   };
@@ -229,197 +192,128 @@ export const LocationPickerModal: React.FC<LocationPickerModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[70] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
-      <div className="glass-panel w-full max-w-xl rounded-2xl border border-slate-800 bg-slate-900/95 shadow-2xl flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        
+    <div className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+      <div className="w-full max-w-xl rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between p-4 border-b border-slate-800/80">
+        <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-800">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400">
-              <MapPin className="w-4 h-4 text-cyan-400" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-slate-100">{title}</h3>
-              <p className="text-[11px] text-slate-400">Selecciona o ajusta la posición en el mapa</p>
-            </div>
+            <MapPin className="w-4 h-4 text-[#FF7315]" />
+            <h3 className="text-sm font-semibold text-slate-100">{title}</h3>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Content Body */}
-        <div className="p-4 space-y-3.5 flex-1 overflow-y-auto">
-          
-          {/* 1. Botón Prioritario: Ubicación Actual */}
+        {/* Map Canvas with Centered Pin & Mode 1 (Mi ubicación) */}
+        <div className="relative w-full h-[340px] sm:h-[380px] bg-slate-950">
+          <div ref={mapContainerRef} className="w-full h-full z-0" />
+
+          {/* Centered Pin */}
+          <div className="pointer-events-none absolute inset-0 z-[400] flex items-center justify-center">
+            <div className={`transition-transform duration-150 ${isMapMoving ? '-translate-y-4 scale-105' : '-translate-y-2'}`}>
+              <svg viewBox="0 0 24 24" width="38" height="38" fill="#FF7315">
+                <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" />
+              </svg>
+            </div>
+          </div>
+
+          {/* Mode 1: Mi ubicación actual */}
           <button
             type="button"
             onClick={handleUseCurrentLocation}
             disabled={isLocating}
-            className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white shadow-lg shadow-emerald-500/20 active:scale-[0.99] transition-all disabled:opacity-60"
+            className="absolute top-3 left-3 z-[400] px-3 py-2 rounded-xl bg-slate-900/95 hover:bg-slate-800 border border-slate-700 text-slate-100 text-xs font-medium flex items-center gap-1.5 shadow-lg"
           >
             {isLocating ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Obteniendo ubicación del negocio...</span>
-              </>
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF7315]" />
             ) : (
-              <>
-                <Navigation className="w-4 h-4 fill-white" />
-                <span>📍 Estoy en el negocio ahora mismo</span>
-              </>
+              <Navigation className="w-3.5 h-3.5 text-[#FF7315]" />
             )}
+            <span>Mi ubicación</span>
           </button>
 
-          {gpsError && (
-            <p className="text-[11px] text-rose-400 bg-rose-500/10 border border-rose-500/20 rounded-lg px-2.5 py-1">
-              {gpsError}
-            </p>
-          )}
-
-          {/* 2. Buscador de Dirección con Autocompletado (Fallback 1) */}
-          <div className="relative">
-            <div className="flex items-center bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 focus-within:border-cyan-500 focus-within:ring-1 focus-within:ring-cyan-500 transition-all">
-              <Search className="w-4 h-4 text-slate-400 mr-2 shrink-0" />
-              <input
-                type="text"
-                placeholder="Escribe la dirección o nombre del negocio..."
-                value={searchQuery}
-                onChange={(e) => handleSearchChange(e.target.value)}
-                className="w-full bg-transparent border-none text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
-              />
-              {isSearching && <Loader2 className="w-3.5 h-3.5 text-cyan-400 animate-spin shrink-0 ml-1" />}
-              {searchQuery && !isSearching && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setSuggestions([]);
-                  }}
-                  className="text-slate-500 hover:text-slate-300 ml-1"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {/* Suggestions Dropdown */}
-            {suggestions.length > 0 && (
-              <div className="absolute top-full left-0 right-0 mt-1 bg-slate-900 border border-slate-800 rounded-xl shadow-2xl z-30 overflow-hidden divide-y divide-slate-800/80">
-                {suggestions.map((place) => (
-                  <button
-                    key={place.id}
-                    type="button"
-                    onClick={() => handleSelectSuggestion(place)}
-                    className="w-full text-left px-3 py-2 text-xs hover:bg-slate-800/80 transition-colors flex items-start gap-2 text-slate-200"
-                  >
-                    <MapPin className="w-3.5 h-3.5 text-rose-400 shrink-0 mt-0.5" />
-                    <div className="truncate">
-                      <div className="font-semibold text-slate-100 truncate">
-                        {place.name}
-                      </div>
-                      <div className="text-[10px] text-slate-400 truncate">
-                        {place.formattedAddress}
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* 3. Mini-Mapa Interactivo con Pin Fijo en el Centro (Ajuste Fino Uber/Rappi) */}
-          <div className="relative w-full h-[280px] rounded-xl overflow-hidden border border-slate-800 shadow-inner bg-slate-950">
-            {/* The Map Div */}
-            <div ref={mapContainerRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
-
-            {/* Uber/Rappi Fixed Center Pin Overlay */}
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-full pointer-events-none z-[500] flex flex-col items-center select-none">
-              <div
-                className={`flex flex-col items-center transition-transform duration-200 ease-out ${
-                  isMapMoving ? '-translate-y-3 scale-110' : 'translate-y-0 scale-100'
-                }`}
-              >
-                {/* Visual Label */}
-                <span className="bg-slate-900/90 text-cyan-300 font-extrabold text-[10px] px-2 py-0.5 rounded-full border border-cyan-500/40 shadow-lg mb-0.5 whitespace-nowrap">
-                  Punto del Negocio
-                </span>
-                {/* Red Pin Icon */}
-                <svg
-                  viewBox="0 0 24 24"
-                  className="w-10 h-10 text-rose-500 drop-shadow-[0_8px_12px_rgba(234,67,53,0.5)]"
-                  fill="currentColor"
-                >
-                  <path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5c-1.38 0-2.5-1.12-2.5-2.5s1.12-2.5 2.5-2.5 2.5 1.12 2.5 2.5-1.12 2.5-2.5 2.5z" />
-                </svg>
-              </div>
-              {/* Pin Contact Point Shadow */}
-              <div
-                className={`w-3.5 h-1.5 bg-black/60 rounded-full blur-[1px] transition-all duration-200 ${
-                  isMapMoving ? 'scale-50 opacity-30' : 'scale-100 opacity-80'
-                }`}
-              />
-            </div>
-
-            {/* Quick Zoom Controls */}
-            <div className="absolute right-2.5 bottom-2.5 z-[500] flex flex-col bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-lg overflow-hidden shadow-lg">
-              <button
-                type="button"
-                onClick={() => mapInstanceRef.current?.zoomIn()}
-                className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
-                title="Acercar"
-              >
-                <Plus className="w-3.5 h-3.5" />
-              </button>
-              <div className="h-[1px] bg-slate-800 w-full" />
-              <button
-                type="button"
-                onClick={() => mapInstanceRef.current?.zoomOut()}
-                className="w-7 h-7 flex items-center justify-center text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
-                title="Alejar"
-              >
-                <Minus className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Texto de Instrucción Simple Debajo del Mapa */}
-          <div className="flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-950/60 border border-slate-800/80 text-[11px] text-slate-300">
-            <span className="text-cyan-400 font-bold shrink-0">📍 Ajuste fino:</span>
-            <span>Mueve el mapa hasta que el punto quede sobre la entrada de tu negocio.</span>
+          {/* Zoom Controls */}
+          <div className="absolute top-3 right-3 z-[400] flex flex-col bg-slate-900/95 border border-slate-700 rounded-xl overflow-hidden shadow-lg">
+            <button
+              type="button"
+              onClick={() => mapInstanceRef.current?.zoomIn()}
+              className="p-2 text-slate-200 hover:bg-slate-800 border-b border-slate-800"
+              title="Acercar"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => mapInstanceRef.current?.zoomOut()}
+              className="p-2 text-slate-200 hover:bg-slate-800"
+              title="Alejar"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
           </div>
         </div>
 
-        {/* Footer: Confirm Button (Disabled until coordinates are valid) */}
-        <div className="p-4 border-t border-slate-800/80 bg-slate-950/40 flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition-colors"
-          >
-            Cancelar
-          </button>
+        {/* Mode 2: Enlace de Google Maps (Campo abajo) */}
+        <div className="p-4 space-y-3 border-t border-slate-800 bg-slate-900">
+          <div className="space-y-1.5">
+            <label className="block text-xs font-medium text-slate-300">
+              Enlace de Google Maps
+            </label>
+            <div className="flex items-center gap-2">
+              <div className="flex-1 flex items-center bg-slate-950 border border-slate-800 focus-within:border-[#FF7315] rounded-xl px-3 py-2">
+                <Link2 className="w-3.5 h-3.5 text-slate-500 mr-2 shrink-0" />
+                <input
+                  type="text"
+                  value={mapsLink}
+                  onChange={(e) => handleApplyMapsLink(e.target.value)}
+                  placeholder="Pega el enlace de Google Maps aquí"
+                  className="w-full bg-transparent text-xs text-slate-100 placeholder-slate-500 focus:outline-none"
+                />
+                {linkStatus === 'ok' && <Check className="w-3.5 h-3.5 text-emerald-400 ml-1.5 shrink-0" />}
+              </div>
+              <button
+                type="button"
+                onClick={() => handleApplyMapsLink(mapsLink)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-xs font-medium shrink-0"
+              >
+                Ubicar
+              </button>
+            </div>
+            {linkStatus === 'error' && (
+              <p className="text-[11px] text-amber-400">
+                Pega un enlace válido de Google Maps.
+              </p>
+            )}
+            {locationError && <p className="text-[11px] text-rose-400">{locationError}</p>}
+          </div>
 
-          <button
-            type="button"
-            onClick={handleConfirm}
-            disabled={!isValidCoords}
-            className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 shadow-lg transition-all ${
-              isValidCoords
-                ? 'bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white shadow-cyan-500/20 active:scale-[0.98]'
-                : 'bg-slate-800 text-slate-500 cursor-not-allowed opacity-60'
-            }`}
-          >
-            <Check className="w-4 h-4" />
-            <span>Confirmar ubicación</span>
-          </button>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-800/80">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-medium"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={!isValidCoords}
+              onClick={handleConfirm}
+              className="px-4 py-2 rounded-xl bg-[#FF7315] hover:bg-[#e5620c] disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>Guardar ubicación</span>
+            </button>
+          </div>
         </div>
-
       </div>
     </div>
   );
 };
+
+export default LocationPickerModal;

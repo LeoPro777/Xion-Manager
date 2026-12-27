@@ -1678,6 +1678,8 @@ async def complete_onboarding(
             business_id=biz.id,
             name=f"Principal - {biz.trade_name or biz.legal_name}",
             address=p_comp.address or "Sede Principal",
+            latitude=p_comp.latitude if p_comp.latitude is not None else 10.6417,
+            longitude=p_comp.longitude if p_comp.longitude is not None else -71.6125,
             phone=biz.phone or clean_phone,
             is_active=True
         )

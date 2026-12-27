@@ -115,7 +115,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
         const user = await api.loginWithGoogle('mock-google-token:OWNER');
         onLoginSuccess(user);
       } catch (err: any) {
-        setErrorMessage(err.message || 'Error al autenticar con Google OAuth');
+        setErrorMessage(err.message || 'No se pudo iniciar sesión con Google');
       } finally {
         setLoading(false);
       }
@@ -208,7 +208,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             <TriakLogo className="h-28 w-auto" />
           </div>
           <p className="text-xs text-slate-400">
-            Plataforma Central Multi-Sucursal y Sincronización TRIAK POS
+            Tu negocio en un solo lugar
           </p>
         </div>
 
@@ -218,14 +218,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-cyan-400 flex items-center gap-1.5 uppercase tracking-wider">
                 <Zap className="w-4 h-4 fill-cyan-400" />
-                Bypass de Acceso Rápido (Modo Demo / Dev)
+                Acceso rápido
               </span>
               <span className="text-[10px] px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 font-mono">
                 Sin Contraseña
               </span>
             </div>
             <p className="text-xs text-slate-300">
-              Selecciona cualquier rol para iniciar sesión instantáneamente y probar los permisos RBAC correspondientes:
+              Elige un perfil para entrar:
             </p>
 
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
@@ -390,7 +390,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ onLoginSuccess }) => {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 mt-2 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-xs shadow-lg shadow-cyan-500/20 transition-all flex items-center justify-center gap-2"
+              className="w-full py-2.5 mt-2 rounded-xl bg-[#FF7315] hover:bg-[#e5620c] text-white font-bold text-xs shadow-lg shadow-cyan-500/20 transition-all flex items-center justify-center gap-2"
             >
               <span>{loading ? 'Procesando...' : isRegisterMode ? 'Crear Cuenta y Comenzar Onboarding' : 'Iniciar Sesión'}</span>
               <ArrowRight className="w-4 h-4" />

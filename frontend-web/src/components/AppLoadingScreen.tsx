@@ -10,7 +10,7 @@ interface AppLoadingScreenProps {
 
 export const AppLoadingScreen: React.FC<AppLoadingScreenProps> = ({
   onFinished,
-  statusLabel = 'Inicializando entorno de alta velocidad...',
+  statusLabel = 'Cargando...',
   progressPercent = 0
 }) => {
   const [percent, setPercent] = useState(progressPercent);
@@ -35,7 +35,7 @@ export const AppLoadingScreen: React.FC<AppLoadingScreenProps> = ({
         {/* Subtítulo de la Plataforma */}
         <div className="space-y-1">
           <p className="text-xs text-slate-400 font-medium">
-            Plataforma Cloud de Gestión Comercial y TRIAK POS
+            Preparando tu negocio...
           </p>
         </div>
 

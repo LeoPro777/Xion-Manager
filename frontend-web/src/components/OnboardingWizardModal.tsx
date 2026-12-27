@@ -122,6 +122,22 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
   const [companyPhoneDigits, setCompanyPhoneDigits] = useState('');
   const [companyEmail, setCompanyEmail] = useState(currentUser.email || '');
   const [companyAddress, setCompanyAddress] = useState('');
+  const [deviceLat, setDeviceLat] = useState<number | null>(null);
+  const [deviceLng, setDeviceLng] = useState<number | null>(null);
+
+  // Capturar ubicación actual del dispositivo como ubicación predeterminada del negocio
+  useEffect(() => {
+    if (typeof navigator !== 'undefined' && navigator.geolocation) {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setDeviceLat(pos.coords.latitude);
+          setDeviceLng(pos.coords.longitude);
+        },
+        () => {},
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    }
+  }, []);
   
   // Múltiples Compañías
   const [additionalCompanies, setAdditionalCompanies] = useState<AdditionalCompany[]>([]);
@@ -464,7 +480,8 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
           tax_id: finalTaxId,
           phone: finalCompanyPhone,
           email: companyEmail.trim(),
-          address: companyAddress.trim() || 'Sede Principal'
+          address: companyAddress.trim() || 'Sede Principal',
+          ...(deviceLat !== null && deviceLng !== null ? { latitude: deviceLat, longitude: deviceLng } : {})
         },
         additional_companies: additionalCompanies.map(c => ({
           trade_name: c.trade_name,

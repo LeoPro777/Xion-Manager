@@ -567,7 +567,7 @@ export const CatalogPage: React.FC = () => {
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              Vitrina digital para WhatsApp, Instagram y código QR · <strong className="text-slate-200">{visibleCount}</strong> productos visibles · <strong className="text-slate-400">{hiddenCount}</strong> ocultos
+              Tu catálogo listo para compartir · <strong className="text-slate-200">{visibleCount}</strong> productos visibles · <strong className="text-slate-400">{hiddenCount}</strong> ocultos
             </p>
           </div>
 
@@ -645,7 +645,7 @@ export const CatalogPage: React.FC = () => {
             {/* Slug + URL Preview */}
             <div className="space-y-1.5">
               <label className="block text-xs font-medium text-slate-300">
-                Identificador de enlace público (Slug) *
+                Dirección web *
               </label>
               <div className="flex items-center rounded-xl bg-slate-950 border border-slate-800 focus-within:border-cyan-500/60 overflow-hidden">
                 <span className="px-3 py-2.5 text-xs text-slate-500 bg-slate-900/80 border-r border-slate-800 select-none font-mono">
@@ -724,7 +724,7 @@ export const CatalogPage: React.FC = () => {
               <div className="space-y-1.5">
                 <label className="block text-xs font-medium text-slate-300 flex items-center gap-1.5">
                   <MessageCircle className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>WhatsApp (Formato internacional)</span>
+                  <span>WhatsApp</span>
                 </label>
                 <input
                   type="text"
@@ -735,7 +735,7 @@ export const CatalogPage: React.FC = () => {
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs font-mono text-slate-100 placeholder-slate-600 focus:outline-none focus:border-cyan-500/60"
                 />
                 <p className="text-[11px] text-slate-500">
-                  Solo dígitos sin "+" ni espacios. Si queda vacío, el catálogo funciona como vitrina sin botón de WhatsApp.
+                  Ej: 584141234567 (opcional)
                 </p>
               </div>
 
@@ -767,7 +767,7 @@ export const CatalogPage: React.FC = () => {
                 <div>
                   <div className="text-xs font-semibold text-slate-200">Ocultar productos agotados</div>
                   <div className="text-[11px] text-slate-500">
-                    Solo muestra artículos físicos cuya existencia supere el margen de seguridad.
+                    No mostrar productos sin stock.
                   </div>
                 </div>
                 <button
@@ -789,9 +789,9 @@ export const CatalogPage: React.FC = () => {
 
               <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-800/70">
                 <div>
-                  <div className="text-xs font-medium text-slate-300">Margen de seguridad de stock</div>
+                  <div className="text-xs font-medium text-slate-300">Stock mínimo visible</div>
                   <div className="text-[11px] text-slate-500">
-                    Dejar de mostrar como disponible cuando queden ≤ N unidades (por defecto 0).
+                    Ocultar cuando queden menos de estas unidades.
                   </div>
                 </div>
                 <input
@@ -822,7 +822,7 @@ export const CatalogPage: React.FC = () => {
             <div className="bg-slate-900 border border-slate-800/80 rounded-xl p-5 space-y-4">
               <div className="flex items-center gap-2">
                 <Globe className="w-4 h-4 text-cyan-400" />
-                <h3 className="text-sm font-semibold text-slate-100">Distribución y Código QR</h3>
+                <h3 className="text-sm font-semibold text-slate-100">Compartir catálogo</h3>
               </div>
 
               {/* URL Copy Box */}
@@ -877,9 +877,9 @@ export const CatalogPage: React.FC = () => {
               {/* PDF Quick Action Card */}
               <div className="p-4 rounded-xl bg-slate-950/70 border border-slate-800 flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-xs font-semibold text-slate-200">Catálogo Imprimible / PDF</div>
+                  <div className="text-xs font-semibold text-slate-200">Catálogo en PDF</div>
                   <div className="text-[11px] text-slate-500">
-                    Generación 100% en tu navegador (Carta/A4) agrupado por categorías.
+                    Descarga tu catálogo listo para enviar o imprimir.
                   </div>
                 </div>
                 <button
@@ -907,7 +907,7 @@ export const CatalogPage: React.FC = () => {
               <div className="space-y-1">
                 <h4 className="text-sm font-bold text-slate-100">¿Cambiar enlace del catálogo activo?</h4>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  Al cambiar el slug de <span className="font-mono text-slate-200">/{savedConfig?.slug}</span> a{' '}
+                  Al cambiar la dirección de <span className="font-mono text-slate-200">/{savedConfig?.slug}</span> a{' '}
                   <span className="font-mono text-cyan-400">/{sanitizedSlug}</span>, el enlace y los códigos QR anteriores dejarán de funcionar inmediatamente.
                 </p>
               </div>

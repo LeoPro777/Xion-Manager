@@ -85,24 +85,24 @@ export const InventoryPage: React.FC = () => {
   const [importSuccessMsg, setImportSuccessMsg] = useState<string>('');
   const [isImporting, setIsImporting] = useState<boolean>(false);
 
-  // Kardex Modal State
-  const [showKardexModal, setShowKardexModal] = useState(false);
-  const [kardexProduct, setKardexProduct] = useState<ProductInventory | null>(null);
-  const [kardexTransactions, setKardexTransactions] = useState<InventoryTransaction[]>([]);
-  const [loadingKardex, setLoadingKardex] = useState(false);
-  const [kardexFilterType, setKardexFilterType] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
+  // Movimientos Modal State
+  const [showMovimientosModal, setShowMovimientosModal] = useState(false);
+  const [kardexProduct, setMovimientosProduct] = useState<ProductInventory | null>(null);
+  const [kardexTransactions, setMovimientosTransactions] = useState<InventoryTransaction[]>([]);
+  const [loadingMovimientos, setLoadingMovimientos] = useState(false);
+  const [kardexFilterType, setMovimientosFilterType] = useState<'ALL' | 'IN' | 'OUT'>('ALL');
 
-  const handleOpenKardex = async (product?: ProductInventory) => {
-    setKardexProduct(product || null);
-    setShowKardexModal(true);
-    setLoadingKardex(true);
+  const handleOpenMovimientos = async (product?: ProductInventory) => {
+    setMovimientosProduct(product || null);
+    setShowMovimientosModal(true);
+    setLoadingMovimientos(true);
     try {
       const txs = await api.getInventoryTransactions(product?.id || product?.product_id);
-      setKardexTransactions(txs);
+      setMovimientosTransactions(txs);
     } catch {
-      setKardexTransactions([]);
+      setMovimientosTransactions([]);
     } finally {
-      setLoadingKardex(false);
+      setLoadingMovimientos(false);
     }
   };
 
@@ -461,11 +461,11 @@ export const InventoryPage: React.FC = () => {
       ['Nombre', 'Obligatorio (mín. 2 car.)', 'Texto', 'Refresco Cola 2L', 'Nombre comercial visible en caja y tickets.'],
       ['Descripcion', 'Opcional', 'Texto', 'Botella PET 2L', 'Detalle adicional o presentación del producto.'],
       ['Categoria', 'Opcional', 'Texto', 'Bebidas', 'Nombre de categoría para organizar y filtrar.'],
-      ['Costo_USD', 'Obligatorio (>= 0)', 'Número decimal', '1.25', 'Costo de adquisición en dólares (para margen y Kardex).'],
+      ['Costo_USD', 'Obligatorio (>= 0)', 'Número decimal', '1.25', 'Costo de adquisición en dólares (para margen y Movimientos).'],
       ['PrecioVenta_USD', 'Obligatorio (> 0)', 'Número decimal', '2.00', 'Precio de venta al detal en USD.'],
       ['PrecioMayorista_USD', 'Opcional (>= 0)', 'Número decimal', '1.75', 'Precio especial al mayor (0 si no aplica).'],
       ['UnidadesPaquete', 'Opcional (>= 1)', 'Entero', '6', 'Unidades por bulto/paquete para venta al mayor.'],
-      ['StockInicial', 'Opcional (>= 0)', 'Número', '48', 'Existencia inicial física; genera asiento Kardex IN automático.'],
+      ['StockInicial', 'Opcional (>= 0)', 'Número', '48', 'Existencia inicial física; genera asiento Movimientos IN automático.'],
       ['AlertaStock', 'Opcional (>= 0)', 'Número', '12', 'Umbral mínimo para activar alerta de reposición.'],
       ['TipoProducto', 'Obligatorio', 'Lista desplegable', 'Fisico | Servicio', 'Fisico controla inventario; Servicio no descuenta stock.'],
       ['RegimenFiscal', 'Obligatorio', 'Lista desplegable', 'Exento | IVA | ISLR', 'Régimen tributario aplicable al producto.'],
@@ -574,7 +574,7 @@ export const InventoryPage: React.FC = () => {
       const result = await api.bulkImportProducts(importPreview, selectedBranch);
       await loadData();
       setImportSuccessMsg(
-        `¡Importación completada! ${result.imported_count} productos creados (${result.kardex_entries_created} asientos Kardex IN).`
+        `¡Importación completada! ${result.imported_count} productos creados (${result.kardex_entries_created} entradas registradas).`
       );
       setImportPreview([]);
       setTimeout(() => {
@@ -676,12 +676,12 @@ export const InventoryPage: React.FC = () => {
           </button>
 
           <button 
-            onClick={() => handleOpenKardex()}
+            onClick={() => handleOpenMovimientos()}
             className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-lg sm:rounded-xl bg-slate-900 border border-slate-700/60 hover:bg-slate-800 text-slate-300 text-xs font-semibold transition-all"
-            title="Historial de Movimientos Kardex"
+            title="Historial de Movimientos Movimientos"
           >
             <History className="w-3.5 h-3.5 text-purple-400" />
-            <span>Kardex</span>
+            <span>Movimientos</span>
           </button>
 
           <button 
@@ -747,7 +747,7 @@ export const InventoryPage: React.FC = () => {
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input 
               type="text" 
-              placeholder="Buscar por Nombre, SKU, Código de Barras o Categoría..." 
+              placeholder="Buscar producto o código..." 
               value={searchTerm} 
               onChange={e => setSearchTerm(e.target.value)}
               className="w-full pl-9 pr-3 py-2 bg-slate-900 border border-slate-800 rounded-xl text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-cyan-500/50"
@@ -935,9 +935,9 @@ export const InventoryPage: React.FC = () => {
                           <TrendingDown className="w-3.5 h-3.5" />
                         </button>
                         <button
-                          onClick={() => handleOpenKardex(item)}
+                          onClick={() => handleOpenMovimientos(item)}
                           className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-purple-500/50 text-slate-400 hover:text-purple-400 transition-all"
-                          title="Ver Movimientos Kardex"
+                          title="Ver Movimientos Movimientos"
                         >
                           <History className="w-3.5 h-3.5" />
                         </button>
@@ -1042,9 +1042,9 @@ export const InventoryPage: React.FC = () => {
                       <span>Ajuste</span>
                     </button>
                     <button
-                      onClick={() => handleOpenKardex(item)}
+                      onClick={() => handleOpenMovimientos(item)}
                       className="p-1.5 rounded-lg bg-slate-900 border border-slate-800 hover:border-purple-500/50 text-slate-300 hover:text-purple-400 transition-all"
-                      title="Ver Movimientos Kardex"
+                      title="Ver Movimientos Movimientos"
                     >
                       <History className="w-3.5 h-3.5" />
                     </button>
@@ -1315,7 +1315,7 @@ export const InventoryPage: React.FC = () => {
 
               <div>
                 <label className="block text-slate-400 font-semibold mb-1 text-xs">
-                  Imagen del Producto (WebP optimizado en Supabase Storage)
+                  Foto del producto
                 </label>
                 <div className="flex items-center gap-3">
                   <div className="w-16 h-16 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-center overflow-hidden shrink-0">
@@ -1357,7 +1357,7 @@ export const InventoryPage: React.FC = () => {
                       </button>
                     </div>
                     <p className="text-[10px] text-slate-500">
-                      El servidor redimensiona y convierte en memoria a WebP antes de persistir en Supabase.
+                      Sube una foto clara del producto.
                     </p>
                   </div>
                 </div>
@@ -1758,7 +1758,7 @@ export const InventoryPage: React.FC = () => {
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <h4 className="text-base font-bold text-slate-100 flex items-center gap-2">
                 <FileSpreadsheet className="w-5 h-5 text-emerald-400" />
-                Carga Masiva e Importación desde Excel (Plantilla Oficial 14 Campos)
+                Importar o exportar Excel
               </h4>
               <button onClick={() => setShowExcelModal(false)} className="text-slate-400 hover:text-white">
                 <X className="w-5 h-5" />
@@ -1846,7 +1846,7 @@ export const InventoryPage: React.FC = () => {
                 {importPreview.length > 0 && (
                   <div className="space-y-2 pt-2 border-t border-slate-800">
                     <div className="flex items-center justify-between text-xs font-bold text-slate-200">
-                      <span>Módulo de Precarga Editable: {importPreview.length} filas detectadas</span>
+                      <span>Revisar antes de guardar: {importPreview.length} filas detectadas</span>
                       <span className="text-emerald-400">Edita cualquier campo antes de confirmar</span>
                     </div>
                     <div className="max-h-64 overflow-auto rounded-lg border border-slate-800">
@@ -2015,8 +2015,8 @@ export const InventoryPage: React.FC = () => {
         </div>
       )}
 
-      {/* Kardex Movements Modal */}
-      {showKardexModal && (
+      {/* Movimientos Movements Modal */}
+      {showMovimientosModal && (
         <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
           <div className="glass-panel w-full max-w-4xl p-4 sm:p-6 rounded-2xl border border-slate-800 space-y-4 max-h-[90vh] flex flex-col">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800 shrink-0">
@@ -2026,7 +2026,7 @@ export const InventoryPage: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="font-bold text-slate-100 text-sm sm:text-base">
-                    {kardexProduct ? `Kardex: ${kardexProduct.name}` : 'Libro Mayor de Inventario (Kardex)'}
+                    {kardexProduct ? `Movimientos: ${kardexProduct.name}` : 'Libro Mayor de Inventario (Movimientos)'}
                   </h3>
                   <p className="text-[11px] text-slate-400">
                     {kardexProduct ? `SKU: ${kardexProduct.sku} | Stock Actual: ${kardexProduct.current_stock}` : 'Historial inmutable de entradas y salidas'}
@@ -2034,7 +2034,7 @@ export const InventoryPage: React.FC = () => {
                 </div>
               </div>
               <button 
-                onClick={() => setShowKardexModal(false)}
+                onClick={() => setShowMovimientosModal(false)}
                 className="p-1.5 rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-white"
               >
                 <X className="w-4 h-4" />
@@ -2046,19 +2046,19 @@ export const InventoryPage: React.FC = () => {
               <span className="text-xs text-slate-400">Filtrar flujo:</span>
               <div className="flex bg-slate-900 p-1 rounded-xl border border-slate-800 text-xs">
                 <button
-                  onClick={() => setKardexFilterType('ALL')}
+                  onClick={() => setMovimientosFilterType('ALL')}
                   className={`px-3 py-1 rounded-lg font-medium transition-all ${kardexFilterType === 'ALL' ? 'bg-purple-500/20 text-purple-400' : 'text-slate-400'}`}
                 >
                   Todos
                 </button>
                 <button
-                  onClick={() => setKardexFilterType('IN')}
+                  onClick={() => setMovimientosFilterType('IN')}
                   className={`px-3 py-1 rounded-lg font-medium transition-all ${kardexFilterType === 'IN' ? 'bg-emerald-500/20 text-emerald-400' : 'text-slate-400'}`}
                 >
                   Entradas (IN)
                 </button>
                 <button
-                  onClick={() => setKardexFilterType('OUT')}
+                  onClick={() => setMovimientosFilterType('OUT')}
                   className={`px-3 py-1 rounded-lg font-medium transition-all ${kardexFilterType === 'OUT' ? 'bg-rose-500/20 text-rose-400' : 'text-slate-400'}`}
                 >
                   Salidas (OUT)
@@ -2068,14 +2068,14 @@ export const InventoryPage: React.FC = () => {
 
             {/* Table */}
             <div className="flex-1 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/40">
-              {loadingKardex ? (
+              {loadingMovimientos ? (
                 <div className="py-12 text-center text-slate-400 flex flex-col items-center justify-center gap-2">
                   <RefreshCw className="w-5 h-5 animate-spin text-purple-400" />
-                  <span className="text-xs">Cargando movimientos de Kardex...</span>
+                  <span className="text-xs">Cargando movimientos de Movimientos...</span>
                 </div>
               ) : kardexTransactions.length === 0 ? (
                 <div className="py-12 text-center text-slate-500 text-xs">
-                  No se registraron movimientos en el Kardex para esta consulta.
+                  No se registraron movimientos en el Movimientos para esta consulta.
                 </div>
               ) : (
                 <table className="w-full text-left text-xs text-slate-300">
@@ -2144,7 +2144,7 @@ export const InventoryPage: React.FC = () => {
                 Total movimientos auditados: <strong className="text-slate-200">{kardexTransactions.length}</strong>
               </span>
               <button
-                onClick={() => setShowKardexModal(false)}
+                onClick={() => setShowMovimientosModal(false)}
                 className="px-4 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:bg-slate-800 text-slate-300 text-xs font-semibold"
               >
                 Cerrar
