@@ -1,0 +1,1838 @@
+<!DOCTYPE html>
+<html lang="es">
+<!-- Chosen Palette: Arena Cálida y Petróleo Ejecutivo (#F7F4EF fondo cálido, #FFFFFF tarjetas limpias, #185A60 petróleo primario, #B86443 terracota sutil, #2E6F4E verde salvia, #9A6B1E ámbar tenue, #1E293B pizarra oscuro). -->
+<!-- Application Structure Plan: Arquitectura SPA en cuatro pestañas temáticas para evitar sobrecarga visual y facilitar la toma de decisiones comerciales en Venezuela: (1) Resumen y Matriz, con KPIs dinámicos, controles de filtro/ordenamiento/búsqueda, matriz conmutadora entre plan individual y vista comparativa de 3 planes, modal de ficha técnica detallada y bandeja de selección para comparar hasta 3 opciones; (2) Análisis de Precios, con gráfico de barras flotantes para reflejar honestamente rangos de mercado, comparativa agrupada entre planes y gráfico radar multidimensional de capacidades operativas en Venezuela; (3) Calculadora TCO, simulador de Costo Total de Propiedad del Año 1 que incorpora cajas/usuarios, imprenta digital vs. impresora fiscal SENIAT, punto de venta bancario y respaldo eléctrico; y (4) Fiscalidad y Fuentes, que diferencia software POS de datáfonos bancarios, resume obligaciones fiscales (IGTF, BCV, máquinas fiscales) y documenta con transparencia la metodología de fuentes y estimaciones. -->
+<!-- Visualization & Content Choices: Datos de precios y planes -> Comparar y mostrar incertidumbre de canales locales -> Gráfico de barras flotantes horizontales (Chart.js Canvas) -> Filtro dinámico por plan y moneda -> Refleja rangos reales en lugar de cifras ficticias únicas. Salto entre planes -> Comparar progresión -> Barras agrupadas por punto medio con rango completo en tooltip (Chart.js Canvas) -> Interacción al pasar cursor y cambio de moneda. Capacidades en contexto VE -> Evaluar compensaciones -> Radar multidimensional interactivo (Chart.js Canvas) -> Selectores para superponer hasta 3 sistemas desde la matriz o filtros. Costo Total Año 1 -> Informar composición CapEx/OpEx -> Barras apiladas dinámicas (Chart.js Canvas) -> Controles deslizantes, selectores fiscales y casillas de hardware. Comparativa fiscal y datáfonos -> Organizar información cualitativa -> Tablas y tarjetas HTML/CSS con Tailwind y caracteres Unicode. Confirmación estricta: NO SVG, NO Mermaid JS. -->
+<!-- CONFIRMATION: NO SVG graphics used. NO Mermaid JS used. -->
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Matriz Comparativa de Sistemas POS en Venezuela | Planes y TCO</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Inter', system-ui, -apple-system, sans-serif;
+      background-color: #F7F4EF;
+      color: #1E293B;
+    }
+    h1, h2, h3, .font-display {
+      font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    }
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+    .chart-container {
+      position: relative;
+      width: 100%;
+      max-width: 780px;
+      margin-left: auto;
+      margin-right: auto;
+      height: 310px;
+      max-height: 410px;
+    }
+    .chart-container-radar {
+      position: relative;
+      width: 100%;
+      max-width: 500px;
+      margin-left: auto;
+      margin-right: auto;
+      height: 320px;
+      max-height: 390px;
+    }
+    @media (min-width: 768px) {
+      .chart-container {
+        height: 360px;
+      }
+      .chart-container-radar {
+        height: 350px;
+      }
+    }
+    .tab-btn-active {
+      background-color: #185A60;
+      color: #FFFFFF;
+      box-shadow: 0 2px 6px rgba(24, 90, 96, 0.22);
+    }
+    .tab-btn-inactive {
+      background-color: #FFFFFF;
+      color: #334155;
+      border: 1px solid #E2DCD2;
+    }
+    .tab-btn-inactive:hover {
+      background-color: #F1ECE4;
+      color: #185A60;
+    }
+    .range-slider {
+      accent-color: #185A60;
+    }
+    .fade-in {
+      animation: fadeSlide 0.22s ease-out;
+    }
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+  </style>
+</head>
+<body class="overflow-x-hidden antialiased selection:bg-[#185A60] selection:text-white">
+
+  <header class="bg-[#FEFDFB] border-b border-[#E6E0D6]">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div class="space-y-1.5">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-wide uppercase bg-[#E8F1F2] text-[#185A60]">
+              <span>◈</span> Estudio Comparativo · Venezuela
+            </span>
+            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[#FCF5E6] text-[#9A6B1E]">
+              Rangos Referenciales USD / BCV
+            </span>
+          </div>
+          <h1 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-[#1E293B]">
+            Sistemas de Punto de Venta (POS) en Venezuela
+          </h1>
+          <p class="text-sm sm:text-base text-[#475569] max-w-3xl">
+            Matriz interactiva de precios estimados para planes <strong class="font-semibold text-[#1E293B]">Básico, Medio y Avanzado</strong>, con evaluación de cumplimiento SENIAT, IGTF, operación offline y simulador de inversión del primer año.
+          </p>
+        </div>
+
+        <div class="bg-[#F7F4EF] border border-[#E2DCD2] rounded-xl p-3 flex flex-col gap-2 shrink-0 min-w-[260px]">
+          <div class="flex items-center justify-between gap-3">
+            <span class="text-xs font-semibold uppercase tracking-wide text-[#475569]">Moneda de Vista</span>
+            <div class="inline-flex rounded-lg bg-white border border-[#E2DCD2] p-0.5">
+              <button id="currencyUsdBtn" type="button" class="px-3 py-1 text-xs font-semibold rounded-md transition-colors bg-[#185A60] text-white">USD Ref.</button>
+              <button id="currencyVesBtn" type="button" class="px-3 py-1 text-xs font-semibold rounded-md transition-colors text-[#475569] hover:text-[#185A60]">Bs. (BCV)</button>
+            </div>
+          </div>
+          <div id="bcvRateContainer" class="hidden flex-col gap-1 pt-1 border-t border-[#E2DCD2]">
+            <label for="bcvRateInput" class="text-[11px] font-medium text-[#475569]">Tasa BCV manual del día (Bs. por 1 USD):</label>
+            <div class="flex items-center gap-2">
+              <input id="bcvRateInput" type="number" step="0.01" min="0.01" placeholder="Ej: ingrese tasa oficial" class="w-full px-2.5 py-1.5 text-xs bg-white border border-[#CBD5E1] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#185A60] tabular-nums">
+              <span class="text-[11px] font-semibold text-[#185A60] shrink-0">Bs./$</span>
+            </div>
+            <p id="bcvRateHint" class="text-[10px] text-[#9A6B1E]">Sin tasa ingresada, se mostrarán montos en USD ref.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <nav class="sticky top-0 z-30 bg-[#F7F4EF]/95 backdrop-blur border-b border-[#E6E0D6]">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5">
+      <div class="flex items-center gap-2 overflow-x-auto pb-0.5">
+        <button type="button" data-tab="matriz" class="nav-tab tab-btn-active shrink-0 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all">
+          1. Resumen y Matriz
+        </button>
+        <button type="button" data-tab="analisis" class="nav-tab tab-btn-inactive shrink-0 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all">
+          2. Análisis de Precios
+        </button>
+        <button type="button" data-tab="calculadora" class="nav-tab tab-btn-inactive shrink-0 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all">
+          3. Calculadora TCO
+        </button>
+        <button type="button" data-tab="fiscalidad" class="nav-tab tab-btn-inactive shrink-0 px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all">
+          4. Fiscalidad y Fuentes
+        </button>
+      </div>
+    </div>
+  </nav>
+
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6 pb-24">
+
+    <section id="tab-matriz" class="tab-panel fade-in space-y-6">
+      <div class="bg-white border border-[#E6E0D6] rounded-2xl p-5 sm:p-6 shadow-sm space-y-3">
+        <h2 class="text-lg sm:text-xl font-bold text-[#1E293B]">Panorama Comparativo de Licencias y Planes</h2>
+        <p class="text-sm text-[#475569] leading-relaxed">
+          Esta sección reúne siete soluciones de punto de venta y gestión administrativa representativas del mercado venezolano. Dado que la mayoría de los fabricantes locales comercializa sus licencias a través de integradores autorizados en dólares referenciales (BCV) según número de cajas y soporte, los montos se expresan como <strong class="text-[#1E293B]">rangos mensuales equivalentes estimados</strong> (o lista pública internacional en plataformas globales). Utilice los filtros para alternar entre los planes Básico, Medio y Avanzado, inspeccionar la ficha de cada sistema o seleccionar hasta tres opciones para compararlas en el gráfico radar.
+        </p>
+        <div class="flex items-start gap-2.5 bg-[#FCF5E6] border border-[#F0DFB8] rounded-xl px-3.5 py-2.5 text-xs text-[#7C5515]">
+          <span class="font-bold text-sm leading-none mt-0.5">⚠</span>
+          <p>
+            <strong class="font-semibold">Nota de transparencia:</strong> Las cifras de canales venezolanos representan rangos orientativos de mercado (prorrateo mensual de licencia, renovación y soporte básico) y no cotizaciones vinculantes en tiempo real. Solicite siempre presupuesto escrito a un distribuidor autorizado incluyendo integración fiscal, IVA e IGTF según corresponda.
+          </p>
+        </div>
+      </div>
+
+      <div id="kpiGrid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4"></div>
+
+      <div class="bg-white border border-[#E6E0D6] rounded-2xl p-4 sm:p-5 shadow-sm space-y-4">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-1.5" id="planSelectorGroup">
+            <span class="text-xs font-semibold uppercase tracking-wide text-[#64748B] mr-1.5">Vista de Plan:</span>
+            <button type="button" data-plan="basico" class="plan-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all bg-[#185A60] text-white">Básico</button>
+            <button type="button" data-plan="medio" class="plan-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all bg-[#F1ECE4] text-[#334155] hover:bg-[#E5DFD5]">Medio</button>
+            <button type="button" data-plan="avanzado" class="plan-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all bg-[#F1ECE4] text-[#334155] hover:bg-[#E5DFD5]">Avanzado</button>
+            <button type="button" data-plan="todos" class="plan-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all bg-[#F1ECE4] text-[#334155] hover:bg-[#E5DFD5]">Matriz 3 Planes</button>
+          </div>
+          <div class="text-xs text-[#64748B]">
+            <span class="inline-block w-2 h-2 rounded-full bg-[#2E6F4E] mr-1"></span>Lista pública global
+            <span class="inline-block w-2 h-2 rounded-full bg-[#B86443] ml-3 mr-1"></span>Rango est. canal VE
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-[#EFEAE2]">
+          <div>
+            <label for="searchInput" class="block text-[11px] font-semibold uppercase tracking-wide text-[#64748B] mb-1">Buscar</label>
+            <input id="searchInput" type="text" placeholder="Ej: offline, IGTF, gratis, SQL..." class="w-full px-3 py-2 text-xs bg-[#FAF8F5] border border-[#D8D1C5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#185A60]">
+          </div>
+          <div>
+            <label for="deployFilter" class="block text-[11px] font-semibold uppercase tracking-wide text-[#64748B] mb-1">Despliegue</label>
+            <select id="deployFilter" class="w-full px-3 py-2 text-xs bg-[#FAF8F5] border border-[#D8D1C5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#185A60]">
+              <option value="todos">Todos los modelos</option>
+              <option value="local">Local / Híbrido (Red interna)</option>
+              <option value="nube">Nube / SaaS</option>
+            </select>
+          </div>
+          <div>
+            <label for="fiscalFilter" class="block text-[11px] font-semibold uppercase tracking-wide text-[#64748B] mb-1">Cumplimiento Fiscal VE</label>
+            <select id="fiscalFilter" class="w-full px-3 py-2 text-xs bg-[#FAF8F5] border border-[#D8D1C5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#185A60]">
+              <option value="todos">Todos los niveles</option>
+              <option value="nativa">Nativa / Integrada SENIAT</option>
+              <option value="partner">Con Partner / Localización</option>
+              <option value="sin_nativa">Sin integración fiscal nativa</option>
+            </select>
+          </div>
+          <div>
+            <label for="sortSelect" class="block text-[11px] font-semibold uppercase tracking-wide text-[#64748B] mb-1">Ordenar por</label>
+            <select id="sortSelect" class="w-full px-3 py-2 text-xs bg-[#FAF8F5] border border-[#D8D1C5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#185A60]">
+              <option value="precio_asc">Precio estimado (menor a mayor)</option>
+              <option value="precio_desc">Precio estimado (mayor a menor)</option>
+              <option value="fiscal_desc">Aptitud fiscal VE (mayor a menor)</option>
+              <option value="nombre_asc">Nombre (A – Z)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-white border border-[#E6E0D6] rounded-2xl shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 bg-[#FAF8F5] border-b border-[#E6E0D6] flex flex-wrap items-center justify-between gap-2">
+          <h3 id="matrixHeading" class="text-sm font-bold text-[#1E293B]">Matriz Comparativa · Plan Básico (Estimación mensual equiv.)</h3>
+          <span id="matrixCountBadge" class="text-xs font-medium text-[#475569] bg-white border border-[#E2DCD2] px-2.5 py-0.5 rounded-full">7 sistemas mostrados</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table id="matrixTable" class="w-full text-left border-collapse min-w-[820px]"></table>
+        </div>
+        <div id="emptyFilterState" class="hidden p-10 text-center space-y-2">
+          <p class="text-sm font-semibold text-[#334155]">No hay sistemas que coincidan con los filtros actuales.</p>
+          <button id="resetFiltersBtn" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-[#185A60] text-white hover:bg-[#12454A]">Restablecer filtros</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="bg-[#FAF8F5] border border-[#E6E0D6] rounded-2xl p-4 space-y-1.5">
+          <p class="text-xs font-bold uppercase tracking-wide text-[#185A60]">01 · Plan Básico</p>
+          <p class="text-sm font-semibold text-[#1E293B]">Emprendimientos y 1 caja</p>
+          <p class="text-xs text-[#475569] leading-relaxed">Orientado a microcomercios, cafeterías y tiendas pequeñas que necesitan registrar ventas diarias, recibos e inventario elemental con baja fricción de arranque.</p>
+        </div>
+        <div class="bg-[#FAF8F5] border border-[#E6E0D6] rounded-2xl p-4 space-y-1.5">
+          <p class="text-xs font-bold uppercase tracking-wide text-[#B86443]">02 · Plan Medio</p>
+          <p class="text-sm font-semibold text-[#1E293B]">PyME consolidada y fiscalización</p>
+          <p class="text-xs text-[#475569] leading-relaxed">Incorpora múltiples estaciones, control de inventario detallado, cuentas por cobrar/pagar, cálculo de IGTF, retenciones y conexión formal a máquina fiscal o imprenta digital.</p>
+        </div>
+        <div class="bg-[#FAF8F5] border border-[#E6E0D6] rounded-2xl p-4 space-y-1.5">
+          <p class="text-xs font-bold uppercase tracking-wide text-[#2E6F4E]">03 · Plan Avanzado</p>
+          <p class="text-sm font-semibold text-[#1E293B]">Multi-sucursal y ecosistema ERP</p>
+          <p class="text-xs text-[#475569] leading-relaxed">Diseñado para cadenas, farmacias o distribuidoras con alto volumen transaccional, bases de datos SQL robustas, contabilidad integrada, nómina y soporte prioritario.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-analisis" class="tab-panel hidden fade-in space-y-6">
+      <div class="bg-white border border-[#E6E0D6] rounded-2xl p-5 sm:p-6 shadow-sm space-y-2">
+        <h2 class="text-lg sm:text-xl font-bold text-[#1E293B]">Análisis Visual de Rangos, Progresión y Capacidades</h2>
+        <p class="text-sm text-[#475569] leading-relaxed">
+          Comparar únicamente el precio inicial puede ocultar costos importantes de escalabilidad y adaptación local. Estos tres gráficos interactivos permiten visualizar la dispersión real entre cotizaciones mínimas y máximas por plan, el salto presupuestario al crecer de Básico a Avanzado, y el equilibrio multidimensional entre fiscalidad venezolana, autonomía offline y facilidad de uso. Pase el cursor sobre cualquier barra o vértice para consultar el rango exacto.
+        </p>
+      </div>
+
+      <div class="bg-white border border-[#E6E0D6] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h3 class="text-base font-bold text-[#1E293B]">Rango Mensual Equivalente por Sistema (Mínimo – Máximo)</h3>
+            <p class="text-xs text-[#64748B]">Cada barra flotante refleja la banda de precios estimada según cantidad de módulos, soporte y canal integrador.</p>
+          </div>
+          <div class="inline-flex rounded-lg bg-[#F1ECE4] p-0.5 shrink-0">
+            <button type="button" data-chart-plan="basico" class="chart-plan-btn px-3 py-1 rounded-md text-xs font-semibold transition-all bg-[#185A60] text-white">Básico</button>
+            <button type="button" data-chart-plan="medio" class="chart-plan-btn px-3 py-1 rounded-md text-xs font-semibold transition-all text-[#334155]">Medio</button>
+            <button type="button" data-chart-plan="avanzado" class="chart-plan-btn px-3 py-1 rounded-md text-xs font-semibold transition-all text-[#334155]">Avanzado</button>
+          </div>
+        </div>
+        <div class="chart-container">
+          <canvas id="priceRangeChart"></canvas>
+        </div>
+        <p id="rangeInsightText" class="text-xs text-[#475569] bg-[#FAF8F5] border border-[#EFEAE2] rounded-xl px-4 py-2.5"></p>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-white border border-[#E6E0D6] rounded-2xl p-5 sm:p-6 shadow-sm flex flex-col gap-4">
+          <div>
+            <h3 class="text-base font-bold text-[#1E293B]">Escalonamiento entre Planes (Punto Medio)</h3>
+            <p class="text-xs text-[#64748B]">Muestra el valor central de referencia para dimensionar el crecimiento del gasto al pasar de PyME inicial a entorno corporativo. El tooltip detalla el rango completo.</p>
+          </div>
+          <div class="chart-container">
+            <canvas id="tierComparisonChart"></canvas>
+          </div>
+        </div>
+
+        <div class="bg-white border border-[#E6E0D6] rounded-2xl p-5 sm:p-6 shadow-sm flex flex-col gap-4">
+          <div class="space-y-2">
+            <h3 class="text-base font-bold text-[#1E293B]">Perfil de Capacidades en Contexto Venezolano</h3>
+            <p class="text-xs text-[#64748B]">Seleccione hasta tres sistemas para superponer su desempeño relativo (escala 1 a 5) en los seis criterios operativos más críticos del país.</p>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+              <select id="radarSelect1" class="px-2.5 py-1.5 text-xs bg-[#FAF8F5] border border-[#D8D1C5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#185A60]"></select>
+              <select id="radarSelect2" class="px-2.5 py-1.5 text-xs bg-[#FAF8F5] border border-[#D8D1C5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#185A60]"></select>
+              <select id="radarSelect3" class="px-2.5 py-1.5 text-xs bg-[#FAF8F5] border border-[#D8D1C5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#185A60]"></select>
+            </div>
+          </div>
+          <div class="chart-container-radar">
+            <canvas id="radarCapabilitiesChart"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div class="bg-white border border-[#E6E0D6] rounded-2xl p-5 space-y-2 shadow-sm">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-[#FBF0EB] text-[#B86443]">Hallazgo Clave 1</span>
+          <h4 class="text-sm font-bold text-[#1E293B]">La brecha del plan gratuito</h4>
+          <p class="text-xs text-[#475569] leading-relaxed">Opciones SaaS sin costo inicial como Loyverse aceleran el arranque de un negocio pequeño, pero al requerir facturación fiscal SENIAT o IGTF automatizado surge un costo oculto en procesos paralelos o migración temprana.</p>
+        </div>
+        <div class="bg-white border border-[#E6E0D6] rounded-2xl p-5 space-y-2 shadow-sm">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-[#E8F1F2] text-[#185A60]">Hallazgo Clave 2</span>
+          <h4 class="text-sm font-bold text-[#1E293B]">Autonomía offline = continuidad</h4>
+          <p class="text-xs text-[#475569] leading-relaxed">Los sistemas locales venezolanos (a2, Saint, Valery, Galac, Profit Plus) mantienen ventaja operativa en zonas con fluctuaciones de internet, facturando en red interna con respaldo UPS mientras se restablece la conexión.</p>
+        </div>
+        <div class="bg-white border border-[#E6E0D6] rounded-2xl p-5 space-y-2 shadow-sm">
+          <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-[#EAF4EE] text-[#2E6F4E]">Hallazgo Clave 3</span>
+          <h4 class="text-sm font-bold text-[#1E293B]">El verdadero escalón es el soporte</h4>
+          <p class="text-xs text-[#475569] leading-relaxed">Entre los planes Medio y Avanzado, el aumento de precio responde más a concurrencia de estaciones, módulos tributarios/nómina, bases SQL y soporte técnico garantizado que a la simple emisión de recibos.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-calculadora" class="tab-panel hidden fade-in space-y-6">
+      <div class="bg-white border border-[#E6E0D6] rounded-2xl p-5 sm:p-6 shadow-sm space-y-2">
+        <h2 class="text-lg sm:text-xl font-bold text-[#1E293B]">Calculadora de Costo Total de Propiedad (TCO · Año 1)</h2>
+        <p class="text-sm text-[#475569] leading-relaxed">
+          En Venezuela, el software de caja suele representar apenas una fracción del desembolso del primer año. La máquina fiscal homologada, la imprenta digital, el terminal bancario, los lectores de código de barras y el respaldo eléctrico suelen dominar la inversión inicial (CapEx). Configure su escenario comercial para proyectar el presupuesto integral del Año 1 y visualizar cuánto pesa cada componente.
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div class="lg:col-span-5 bg-white border border-[#E6E0D6] rounded-2xl p-5 sm:p-6 shadow-sm space-y-5">
+          <h3 class="text-sm font-bold uppercase tracking-wide text-[#185A60] border-b border-[#EFEAE2] pb-2">Parámetros del Negocio</h3>
+
+          <div class="space-y-3">
+            <div>
+              <label for="calcVendor" class="block text-xs font-semibold text-[#334155] mb-1">Sistema POS a evaluar</label>
+              <select id="calcVendor" class="w-full px-3 py-2 text-xs bg-[#FAF8F5] border border-[#D8D1C5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#185A60]"></select>
+            </div>
+            <div>
+              <label for="calcPlan" class="block text-xs font-semibold text-[#334155] mb-1">Nivel del plan</label>
+              <select id="calcPlan" class="w-full px-3 py-2 text-xs bg-[#FAF8F5] border border-[#D8D1C5] rounded-lg focus:outline-none focus:ring-2 focus:ring-[#185A60]">
+                <option value="basico">Plan Básico (Operación inicial)</option>
+                <option value="medio" selected>Plan Medio (PyME estándar)</option>
+                <option value="avanzado">Plan Avanzado (Multi-sede / ERP)</option>
+              </select>
+            </div>
+            <div>
+              <div class="flex items-center justify-between mb-1">
+                <label for="calcStations" class="text-xs font-semibold text-[#334155]">Cajas / Estaciones activas</label>
+                <span id="calcStationsLabel" class="px-2 py-0.5 rounded-md text-xs font-bold bg-[#E8F1F2] text-[#185A60] tabular-nums">2 cajas</span>
+              </div>
+              <input id="calcStations" type="range" min="1" max="10" value="2" class="w-full range-slider cursor-pointer">
+              <div class="flex justify-between text-[10px] text-[#64748B] mt-0.5">
+                <span>1 caja</span>
+                <span>5 cajas</span>
+                <span>10 cajas</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2 pt-2 border-t border-[#EFEAE2]">
+            <p class="text-xs font-semibold text-[#334155]">Esquema de Facturación Fiscal (SENIAT)</p>
+            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-[#E2DCD2] bg-[#FAF8F5] cursor-pointer hover:border-[#185A60] transition-colors">
+              <input type="radio" name="calcFiscal" value="ninguno" class="mt-0.5 accent-[#185A60]">
+              <span class="text-xs">
+                <strong class="block text-[#1E293B]">Control interno / sin integración directa</strong>
+                <span class="text-[#64748B]">Piloto o talonario/emisión externa ($0 integración).</span>
+              </span>
+            </label>
+            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-[#E2DCD2] bg-[#FAF8F5] cursor-pointer hover:border-[#185A60] transition-colors">
+              <input type="radio" name="calcFiscal" value="digital" class="mt-0.5 accent-[#185A60]">
+              <span class="text-xs">
+                <strong class="block text-[#1E293B]">Imprenta Digital Autorizada</strong>
+                <span class="text-[#64748B]">Habilitación ref. $100 + plan ref. ~$25/mes base.</span>
+              </span>
+            </label>
+            <label class="flex items-start gap-2.5 p-2.5 rounded-xl border border-[#E2DCD2] bg-[#FAF8F5] cursor-pointer hover:border-[#185A60] transition-colors">
+              <input type="radio" name="calcFiscal" value="maquina" checked class="mt-0.5 accent-[#185A60]">
+              <span class="text-xs">
+                <strong class="block text-[#1E293B]">Impresora Fiscal Homologada</strong>
+                <span class="text-[#64748B]">Equipo ref. editable por caja + mantenimiento est.</span>
+              </span>
+            </label>
+            <div id="fiscalUnitPriceWrap" class="pt-1 pl-1 flex items-center justify-between gap-2">
+              <label for="calcFiscalUnitPrice" class="text-[11px] font-medium text-[#475569]">Precio unit. est. impresora fiscal (USD):</label>
+              <input id="calcFiscalUnitPrice" type="number" min="200" max="3000" step="10" value="680" class="w-24 px-2 py-1 text-xs bg-white border border-[#CBD5E1] rounded-lg tabular-nums focus:outline-none focus:ring-2 focus:ring-[#185A60]">
+            </div>
+          </div>
+
+          <div class="space-y-2.5 pt-2 border-t border-[#EFEAE2]">
+            <p class="text-xs font-semibold text-[#334155]">Equipamiento Complementario Estimado</p>
+            <label class="flex items-start gap-2.5 cursor-pointer text-xs">
+              <input id="calcBankPos" type="checkbox" checked class="mt-0.5 accent-[#185A60] rounded">
+              <span>
+                <strong class="text-[#1E293B]">Incluir Punto de Venta Bancario (Datáfono)</strong>
+                <span class="block text-[#64748B]">Compra ref. ~$200/unidad + mant. est. ~$12/mes c/u.</span>
+              </span>
+            </label>
+            <label class="flex items-start gap-2.5 cursor-pointer text-xs">
+              <input id="calcHardware" type="checkbox" checked class="mt-0.5 accent-[#185A60] rounded">
+              <span>
+                <strong class="text-[#1E293B]">Hardware de Caja + Lector + Respaldo UPS</strong>
+                <span class="block text-[#64748B]">Estimación base ~$550 por estación de trabajo.</span>
+              </span>
+            </label>
+            <label class="flex items-start gap-2.5 cursor-pointer text-xs">
+              <input id="calcSetup" type="checkbox" checked class="mt-0.5 accent-[#185A60] rounded">
+              <span>
+                <strong class="text-[#1E293B]">Puesta en marcha / Parametrización inicial</strong>
+                <span class="block text-[#64748B]">Instalación, capacitación e impuestos iniciales (est. por sistema).</span>
+              </span>
+            </label>
+          </div>
+
+          <div id="calcWarningBox" class="hidden bg-[#FBF0EB] border border-[#ECC8B8] rounded-xl p-3 text-xs text-[#8A3F23] space-y-1">
+            <p class="font-bold">⚠ Advertencia de compatibilidad fiscal</p>
+            <p id="calcWarningText"></p>
+          </div>
+        </div>
+
+        <div class="lg:col-span-7 space-y-5">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="bg-white border border-[#E6E0D6] rounded-2xl p-4 shadow-sm space-y-1">
+              <p class="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">Inversión Inicial (CapEx)</p>
+              <p id="tcoCapexVal" class="text-xl sm:text-2xl font-extrabold text-[#1E293B] tabular-nums">$0</p>
+              <p class="text-[11px] text-[#64748B]">Equipos, fiscal e instalación</p>
+            </div>
+            <div class="bg-white border border-[#E6E0D6] rounded-2xl p-4 shadow-sm space-y-1">
+              <p class="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">Gasto Mensual (OpEx)</p>
+              <p id="tcoOpexMonthVal" class="text-xl sm:text-2xl font-extrabold text-[#185A60] tabular-nums">$0</p>
+              <p class="text-[11px] text-[#64748B]">Software equiv. + servicios</p>
+            </div>
+            <div class="bg-[#185A60] rounded-2xl p-4 shadow-sm space-y-1 text-white">
+              <p class="text-[11px] font-semibold uppercase tracking-wide text-[#BBD7DA]">Total Estimado Año 1</p>
+              <p id="tcoTotalVal" class="text-xl sm:text-2xl font-extrabold tabular-nums">$0</p>
+              <p id="tcoPerStationVal" class="text-[11px] text-[#D7EAEB] tabular-nums">Prom. $0 / caja</p>
+            </div>
+          </div>
+
+          <div class="bg-white border border-[#E6E0D6] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+            <div>
+              <h3 class="text-base font-bold text-[#1E293B]">Desglose de Costos: CapEx vs. OpEx Anual</h3>
+              <p class="text-xs text-[#64748B]">Proporción que representa el software frente al equipamiento fiscal, bancario y respaldo eléctrico.</p>
+            </div>
+            <div class="chart-container">
+              <canvas id="tcoBreakdownChart"></canvas>
+            </div>
+          </div>
+
+          <div id="tcoNarrativeBox" class="bg-[#FAF8F5] border border-[#E2DCD2] rounded-2xl p-4 sm:p-5 space-y-2 text-xs text-[#334155] leading-relaxed"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-fiscalidad" class="tab-panel hidden fade-in space-y-6">
+      <div class="bg-white border border-[#E6E0D6] rounded-2xl p-5 sm:p-6 shadow-sm space-y-2">
+        <h2 class="text-lg sm:text-xl font-bold text-[#1E293B]">Entorno Fiscal (SENIAT), Terminales Bancarios y Fuentes</h2>
+        <p class="text-sm text-[#475569] leading-relaxed">
+          Al evaluar un punto de venta en Venezuela es fundamental distinguir entre el <strong class="text-[#1E293B]">software POS de facturación e inventario</strong> y el <strong class="text-[#1E293B]">punto de venta bancario (datáfono)</strong> para procesar tarjetas. Esta sección resume el marco regulatorio clave, ofrece una comparativa práctica entre máquina fiscal e imprenta digital, y detalla las fuentes oficiales y la metodología empleada para construir los rangos de precios.
+        </p>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="bg-white border border-[#E6E0D6] rounded-2xl p-4 shadow-sm space-y-1.5">
+          <div class="w-8 h-8 rounded-lg bg-[#E8F1F2] text-[#185A60] flex items-center justify-center font-bold text-sm">Bs</div>
+          <h3 class="text-sm font-bold text-[#1E293B]">Bimonetariedad y BCV</h3>
+          <p class="text-xs text-[#475569] leading-relaxed">Los comercios necesitan precios indexados o referenciados en divisas que conviertan automáticamente a bolívares según la tasa oficial vigente publicada por el BCV para evitar pérdidas cambiarias.</p>
+        </div>
+        <div class="bg-white border border-[#E6E0D6] rounded-2xl p-4 shadow-sm space-y-1.5">
+          <div class="w-8 h-8 rounded-lg bg-[#FBF0EB] text-[#B86443] flex items-center justify-center font-bold text-sm">3%</div>
+          <h3 class="text-sm font-bold text-[#1E293B]">Cálculo IGTF en Caja</h3>
+          <p class="text-xs text-[#475569] leading-relaxed">En sujetos pasivos especiales, el sistema debe aplicar el Impuesto a las Grandes Transacciones Financieras (3%) sobre pagos en divisas o criptoactivos distintos al bolívar, desglosándolo en factura.</p>
+        </div>
+        <div class="bg-white border border-[#E6E0D6] rounded-2xl p-4 shadow-sm space-y-1.5">
+          <div class="w-8 h-8 rounded-lg bg-[#EAF4EE] text-[#2E6F4E] flex items-center justify-center font-bold text-sm">▤</div>
+          <h3 class="text-sm font-bold text-[#1E293B]">Pagos Locales Integrados</h3>
+          <p class="text-xs text-[#475569] leading-relaxed">Además del datáfono tradicional, las cajas modernas en Venezuela deben conciliar Pago Móvil C2P, transferencias inmediatas, Zelle y sistemas como Biopago dentro de un cierre de turno unificado.</p>
+        </div>
+        <div class="bg-white border border-[#E6E0D6] rounded-2xl p-4 shadow-sm space-y-1.5">
+          <div class="w-8 h-8 rounded-lg bg-[#FCF5E6] text-[#9A6B1E] flex items-center justify-center font-bold text-sm">⚡</div>
+          <h3 class="text-sm font-bold text-[#1E293B]">Protección Eléctrica</h3>
+          <p class="text-xs text-[#475569] leading-relaxed">Los cortes o fluctuaciones de voltaje pueden dañar memorias fiscales y bases de datos. Incluir UPS regulado y respaldos automáticos diarios resulta indispensable en todo el país.</p>
+        </div>
+      </div>
+
+      <div class="bg-white border border-[#E6E0D6] rounded-2xl shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 bg-[#FAF8F5] border-b border-[#E6E0D6]">
+          <h3 class="text-sm font-bold text-[#1E293B]">Comparativa Regulatoria: Impresora Fiscal vs. Imprenta Digital Autorizada</h3>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse min-w-[660px] text-xs">
+            <thead>
+              <tr class="border-b border-[#E6E0D6] text-[#64748B] uppercase tracking-wide text-[11px] bg-[#FEFDFB]">
+                <th class="py-3 px-4 font-semibold">Criterio</th>
+                <th class="py-3 px-4 font-semibold text-[#185A60]">Impresora / Máquina Fiscal Homologada</th>
+                <th class="py-3 px-4 font-semibold text-[#B86443]">Facturación / Imprenta Digital Autorizada</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[#EFEAE2] text-[#334155]">
+              <tr>
+                <td class="py-3 px-4 font-semibold text-[#1E293B]">Perfil típico de uso</td>
+                <td class="py-3 px-4">Comercio físico presencial con atención al público (retail, farmacias, restaurantes, supermercados).</td>
+                <td class="py-3 px-4">E-commerce, servicios profesionales, entregas a domicilio y comercios elegibles bajo providencia vigente.</td>
+              </tr>
+              <tr>
+                <td class="py-3 px-4 font-semibold text-[#1E293B]">Inversión inicial estimada</td>
+                <td class="py-3 px-4 tabular-nums">Alta (~$450 – $1.200+ USD ref. por equipo según marca y modelo homologado).</td>
+                <td class="py-3 px-4 tabular-nums">Baja a media (~$0 – $200 USD ref. en integración/habilitación inicial).</td>
+              </tr>
+              <tr>
+                <td class="py-3 px-4 font-semibold text-[#1E293B]">Costo recurrente estimado</td>
+                <td class="py-3 px-4">Inspecciones técnicas, papel térmico, precintos y eventual reemplazo de memoria o dispositivo de transmisión.</td>
+                <td class="py-3 px-4 tabular-nums">Paquetes mensuales por volumen de documentos fiscales (ref. ~$15 – $80+/mes según emisión).</td>
+              </tr>
+              <tr>
+                <td class="py-3 px-4 font-semibold text-[#1E293B]">Operación sin internet</td>
+                <td class="py-3 px-4">Emite comprobante localmente y almacena en memoria fiscal (transmisión periódica al reconectar cuando aplica).</td>
+                <td class="py-3 px-4">Requiere conectividad estable para asignar número de control digital y validar el comprobante.</td>
+              </tr>
+              <tr>
+                <td class="py-3 px-4 font-semibold text-[#1E293B]">Compatibilidad POS local</td>
+                <td class="py-3 px-4">Amplia en a2, Saint, Profit Plus, Valery y Galac mediante drivers homologados (p. ej. The Factory HKA, Bixolon).</td>
+                <td class="py-3 px-4">Creciente vía APIs en integraciones modernas (Odoo y versiones actualizadas de software administrativo local).</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="bg-white border border-[#E6E0D6] rounded-2xl shadow-sm overflow-hidden">
+        <div class="px-5 py-3.5 bg-[#FAF8F5] border-b border-[#E6E0D6] flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-sm font-bold text-[#1E293B]">Aclaración Comercial: Puntos de Venta Bancarios (Datáfonos de Referencia)</h3>
+          <span class="text-[11px] font-medium text-[#64748B]">Procesan cobros, no sustituyen el inventario ni la facturación fiscal</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse min-w-[660px] text-xs">
+            <thead>
+              <tr class="border-b border-[#E6E0D6] text-[#64748B] uppercase tracking-wide text-[11px] bg-[#FEFDFB]">
+                <th class="py-3 px-4 font-semibold">Red / Entidad de Referencia</th>
+                <th class="py-3 px-4 font-semibold">Tipo de Solución</th>
+                <th class="py-3 px-4 font-semibold">Esquema de Costo (Referencial)</th>
+                <th class="py-3 px-4 font-semibold">Observación Operativa</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[#EFEAE2] text-[#334155]">
+              <tr>
+                <td class="py-3 px-4 font-semibold text-[#1E293B]">Credicard / Bancos Aliados</td>
+                <td class="py-3 px-4">Datáfono tradicional e inalámbrico</td>
+                <td class="py-3 px-4">Compra o comodato/arriendo según convenio + mantenimiento mensual ref. y comisión bancaria por transacción.</td>
+                <td class="py-3 px-4">Red de amplia cobertura multi-banco para débito, crédito y pagos sin contacto.</td>
+              </tr>
+              <tr>
+                <td class="py-3 px-4 font-semibold text-[#1E293B]">Bancamiga</td>
+                <td class="py-3 px-4">Terminales Android / Wi-Fi / 4G</td>
+                <td class="py-3 px-4 tabular-nums">Adquisición ref. ~$100 – $350 según modelo + comisiones/tarifas vigentes de servicio.</td>
+                <td class="py-3 px-4">Muy adoptado por PyMEs por agilidad de liquidación e integración de servicios en divisas y bolívares.</td>
+              </tr>
+              <tr>
+                <td class="py-3 px-4 font-semibold text-[#1E293B]">Ubii Pagos / Banesco</td>
+                <td class="py-3 px-4">mPOS móvil y datáfono inteligente</td>
+                <td class="py-3 px-4">Compra de terminal accesible a media + canon de mantenimiento mensual y comisión por operación.</td>
+                <td class="py-3 px-4">Práctico para emprendimientos, delivery y comercios con movilidad en calle.</td>
+              </tr>
+              <tr>
+                <td class="py-3 px-4 font-semibold text-[#1E293B]">Banco de Venezuela (Biopago / POS)</td>
+                <td class="py-3 px-4">Autenticación biométrica y POS</td>
+                <td class="py-3 px-4">Adquisición/asignación según afiliación comercial bancaria + comisión regulada vigente.</td>
+                <td class="py-3 px-4">Alta capilaridad en todo el país y útil para transacciones directas con cédula y huella.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="bg-white border border-[#E6E0D6] rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
+        <h3 class="text-base font-bold text-[#1E293B]">Fuentes Oficiales, Metodología y Limitaciones</h3>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs text-[#475569] leading-relaxed">
+          <div class="space-y-2">
+            <h4 class="font-bold text-[#185A60] uppercase tracking-wide text-[11px]">Portales Oficiales de Referencia</h4>
+            <ul class="space-y-1.5">
+              <li><span class="font-semibold text-[#1E293B]">Loyverse POS</span> (<span class="font-mono text-[11px]">loyverse.com</span>): Lista pública SaaS global de aplicación base gratuita y add-ons por empleado/tienda.</li>
+              <li><span class="font-semibold text-[#1E293B]">Odoo ERP & POS</span> (<span class="font-mono text-[11px]">odoo.com</span>): Modelo público Community y tarifas referenciales Enterprise Standard / Custom.</li>
+              <li><span class="font-semibold text-[#1E293B]">Saint</span> (<span class="font-mono text-[11px]">saintnet.com</span>): Arquitectura administrativa/POS y red de casas de software integradoras en Venezuela.</li>
+              <li><span class="font-semibold text-[#1E293B]">a2 Softway</span> (<span class="font-mono text-[11px]">a2.com.ve</span>): Herramienta administrativa configurable y módulo de punto de venta.</li>
+              <li><span class="font-semibold text-[#1E293B]">Profit Plus</span> (<span class="font-mono text-[11px]">softechconsultores.com</span>): Suite empresarial SQL Server y módulos comerciales.</li>
+              <li><span class="font-semibold text-[#1E293B]">Valery Software & Galac</span> (<span class="font-mono text-[11px]">valery.com</span> / <span class="font-mono text-[11px]">galac.com</span>): Suites comerciales, fiscales y contables locales.</li>
+              <li><span class="font-semibold text-[#1E293B]">Marco Regulatorio</span> (<span class="font-mono text-[11px]">seniat.gob.ve</span> y <span class="font-mono text-[11px]">bcv.org.ve</span>): Providencias de facturación, máquinas fiscales, imprenta digital, IGTF y tasa oficial.</li>
+            </ul>
+          </div>
+          <div class="space-y-2 bg-[#FAF8F5] border border-[#E6E0D6] rounded-xl p-4">
+            <h4 class="font-bold text-[#B86443] uppercase tracking-wide text-[11px]">Metodología de Estimación</h4>
+            <p>
+              Para homologar esquemas dispares (suscripción mensual SaaS vs. licencia perpetua/anualidad de canal local), cada sistema se llevó a una métrica común de <strong class="text-[#1E293B]">equivalente mensual referencial en USD</strong> para el alcance típico de cada nivel (Básico: 1 estación/entrada; Medio: PyME multi-estación fiscal; Avanzado: multi-sucursal/ERP).
+            </p>
+            <p>
+              <strong class="text-[#1E293B]">Limitaciones importantes:</strong> Los distribuidores venezolanos ajustan precios según cantidad exacta de usuarios, módulos adicionales, modalidad de soporte, ubicación geográfica y tasa cambiaria del día. Esta herramienta no consulta cotizaciones en vivo; valide siempre el alcance fiscal y económico mediante proforma formal antes de invertir.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="compareTray" class="hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[94%] max-w-2xl bg-[#1E293B] text-white rounded-2xl shadow-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 border border-[#334155]">
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <span class="font-semibold text-[#BBD7DA]">Comparar en Radar:</span>
+      <div id="compareTrayPills" class="flex flex-wrap items-center gap-1.5"></div>
+    </div>
+    <div class="flex items-center gap-2">
+      <button id="clearCompareBtn" type="button" class="text-xs text-[#CBD5E1] hover:text-white px-2 py-1">Limpiar</button>
+      <button id="goRadarBtn" type="button" class="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-[#185A60] hover:bg-[#1E7279] text-white transition-colors">Ver Radar →</button>
+    </div>
+  </div>
+
+  <div id="detailModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0F172A]/60 backdrop-blur-sm">
+    <div class="bg-white border border-[#E6E0D6] rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] overflow-y-auto fade-in">
+      <div class="sticky top-0 bg-[#FEFDFB] border-b border-[#E6E0D6] px-5 py-4 flex items-start justify-between gap-3">
+        <div>
+          <div id="modalBadges" class="flex flex-wrap items-center gap-1.5 mb-1"></div>
+          <h3 id="modalTitle" class="text-lg font-bold text-[#1E293B]"></h3>
+          <p id="modalSubtitle" class="text-xs text-[#64748B]"></p>
+        </div>
+        <button id="closeModalBtn" type="button" class="w-8 h-8 rounded-lg bg-[#F1ECE4] hover:bg-[#E2DCD2] text-[#334155] font-bold text-sm flex items-center justify-center shrink-0">✕</button>
+      </div>
+      <div id="modalBody" class="p-5 sm:p-6 space-y-5 text-xs text-[#334155]"></div>
+    </div>
+  </div>
+
+  <script>
+    const POS_DATA = [
+      {
+        id: 'loyverse',
+        name: 'Loyverse POS',
+        shortName: 'Loyverse',
+        deployType: 'nube',
+        deployLabel: 'Nube / SaaS (App)',
+        fiscalStatus: 'sin_nativa',
+        fiscalLabel: 'Sin integración fiscal nativa',
+        offlineLevel: 'Parcial',
+        offlineNote: 'Cobra sin conexión en caché local; requiere internet para reportes y sincronización.',
+        pricingSourceType: 'publica',
+        pricingSourceLabel: 'Lista pública internacional',
+        idealFor: 'Cafeterías, food trucks, barberías, boutiques y emprendimientos en etapa inicial.',
+        summary: 'Aplicación móvil/tablet de interfaz muy intuitiva con base gratuita. Su modelo SaaS cobra únicamente módulos opcionales avanzados (inventario, empleados e integraciones).',
+        pros: [
+          'Arranque inmediato con costo $0 en licencia base.',
+          'Curva de aprendizaje mínima para cajeros y meseros.',
+          'Panel web limpio con reportes de ventas en tiempo real desde el móvil.'
+        ],
+        cons: [
+          'No incluye localización fiscal SENIAT ni drivers nativos para impresoras fiscales venezolanas.',
+          'No gestiona nativamente IGTF 3% ni retenciones de IVA/ISLR locales.'
+        ],
+        setupEstimate: 40,
+        stationScale: 0.35,
+        plans: {
+          basico: { min: 0, max: 0, features: 'App POS gratuita, recibos digitales, inventario básico, clientes y reportes esenciales.' },
+          medio: { min: 30, max: 45, features: 'Base + Inventario Avanzado (~$25/tienda) + Gestión de empleados (1–4 usuarios).' },
+          avanzado: { min: 60, max: 130, features: 'Multi-tienda, inventario completo, plantilla amplia e integraciones vía API.' }
+        },
+        scores: { fiscal: 1, offline: 3, ease: 5, scalability: 3, value: 5, localSupport: 1 }
+      },
+      {
+        id: 'valery',
+        name: 'Valery Software',
+        shortName: 'Valery',
+        deployType: 'local',
+        deployLabel: 'Local / Escritorio',
+        fiscalStatus: 'nativa',
+        fiscalLabel: 'Nativa / Integrada',
+        offlineLevel: 'Alta',
+        offlineNote: 'Ejecución local en PC o red interna; factura aunque caiga el servicio de internet.',
+        pricingSourceType: 'canal',
+        pricingSourceLabel: 'Est. canal local VE',
+        idealFor: 'Ferreterías, tiendas de repuestos, minimarkets, farmacias pequeñas y comercios PyME.',
+        summary: 'Software administrativo venezolano muy difundido en el segmento PyME por equilibrar sencillez operativa, precios competitivos y compatibilidad con fiscalización local.',
+        pros: [
+          'Compatibilidad comprobada con máquinas fiscales homologadas, BCV e IGTF según versión.',
+          'Operación estable en redes locales sin depender de conexión continua a la nube.',
+          'Relación costo-beneficio favorable para comercios de 1 a 5 cajas.'
+        ],
+        cons: [
+          'Interfaz de escritorio menos moderna que aplicaciones SaaS recientes.',
+          'El soporte y costo de actualización dependen del distribuidor autorizado contratado.'
+        ],
+        setupEstimate: 160,
+        stationScale: 0.45,
+        plans: {
+          basico: { min: 15, max: 30, features: 'Edición estándar (1 caja), facturación, inventario básico y reportes comerciales.' },
+          medio: { min: 30, max: 60, features: 'Edición profesional multi-estación, compras, cuentas por cobrar/pagar y módulos fiscales.' },
+          avanzado: { min: 65, max: 145, features: 'Corporativo multi-caja, servidor, integración fiscal completa y soporte extendido.' }
+        },
+        scores: { fiscal: 4, offline: 5, ease: 4, scalability: 3, value: 4, localSupport: 4 }
+      },
+      {
+        id: 'a2',
+        name: 'a2 Softway',
+        shortName: 'a2 Softway',
+        deployType: 'local',
+        deployLabel: 'Local / Híbrido',
+        fiscalStatus: 'nativa',
+        fiscalLabel: 'Nativa / Integrada',
+        offlineLevel: 'Alta',
+        offlineNote: 'Arquitectura cliente-servidor local de alta estabilidad sin depender de la nube.',
+        pricingSourceType: 'canal',
+        pricingSourceLabel: 'Est. canal local VE',
+        idealFor: 'Comercios minoristas, distribuidoras, bodegones, talleres y negocios con varias cajas.',
+        summary: 'Referente histórico en Venezuela (Herramienta Administrativa Configurable + POS). Sobresale por su enorme base de técnicos certificados y gran adaptabilidad tributaria.',
+        pros: [
+          'Red nacional muy amplia de distribuidores, soporte técnico y capacitación.',
+          'Soporte maduro para impresoras fiscales, bimonetariedad, IGTF y retenciones.',
+          'Módulos configurables de nómina, contabilidad y puntos de venta especializados.'
+        ],
+        cons: [
+          'Configuración inicial más técnica que soluciones plug-and-play en la nube.',
+          'Cotizaciones variables según cantidad de módulos y política de cada distribuidor.'
+        ],
+        setupEstimate: 220,
+        stationScale: 0.5,
+        plans: {
+          basico: { min: 15, max: 35, features: 'Módulo administrativo base + 1 estación de punto de venta e inventario.' },
+          medio: { min: 35, max: 75, features: 'Varias estaciones, bancos, retenciones fiscales, IGTF y control de costos.' },
+          avanzado: { min: 80, max: 185, features: 'Multi-sucursal, nómina/contabilidad, consolidación y soporte dedicado.' }
+        },
+        scores: { fiscal: 5, offline: 5, ease: 3, scalability: 4, value: 4, localSupport: 5 }
+      },
+      {
+        id: 'saint',
+        name: 'Saint Enterprise POS',
+        shortName: 'Saint',
+        deployType: 'local',
+        deployLabel: 'Local / Híbrido',
+        fiscalStatus: 'nativa',
+        fiscalLabel: 'Nativa / Integrada',
+        offlineLevel: 'Alta',
+        offlineNote: 'Operación continua en red local empresarial con sincronización de sucursales.',
+        pricingSourceType: 'canal',
+        pricingSourceLabel: 'Est. canal local VE',
+        idealFor: 'Supermercados medianos, farmacias, cadenas de tiendas y empresas comerciales consolidadas.',
+        summary: 'Uno de los ecosistemas administrativos líderes en Venezuela. Comercializado mediante canales integradores certificados bajo licencias anuales renovables y pólizas de soporte.',
+        pros: [
+          'Fuerte ecosistema de integradores para personalización, biopago y reportes tributarios.',
+          'Excelente trazabilidad de inventario, lotes, multi-moneda y cumplimiento SENIAT.',
+          'Fácil encontrar personal administrativo y contable con experiencia previa en Saint.'
+        ],
+        cons: [
+          'Modelo de anualidad/mantenimiento requiere presupuestar renovaciones continuas.',
+          'Interfaz funcional pero orientada a escritorio tradicional.'
+        ],
+        setupEstimate: 260,
+        stationScale: 0.55,
+        plans: {
+          basico: { min: 20, max: 40, features: '1–2 estaciones retail, ventas rápidas, inventario básico y arqueo de caja.' },
+          medio: { min: 40, max: 85, features: 'PyME multi-caja, compras, cuentas corrientes, bancos, IGTF y fiscalidad.' },
+          avanzado: { min: 95, max: 220, features: 'Enterprise multi-empresa/sucursal, nómina, contabilidad e integraciones ERP.' }
+        },
+        scores: { fiscal: 5, offline: 5, ease: 3, scalability: 4, value: 4, localSupport: 5 }
+      },
+      {
+        id: 'galac',
+        name: 'Galac Software',
+        shortName: 'Galac',
+        deployType: 'local',
+        deployLabel: 'Local / Híbrido',
+        fiscalStatus: 'nativa',
+        fiscalLabel: 'Nativa / Integrada',
+        offlineLevel: 'Alta',
+        offlineNote: 'Instalación local/red interna enfocada en estabilidad administrativa y contable.',
+        pricingSourceType: 'canal',
+        pricingSourceLabel: 'Est. canal local VE',
+        idealFor: 'Empresas de servicios, comercios formales y departamentos administrativos con foco contable.',
+        summary: 'Suite venezolana reconocida especialmente por la solidez de sus módulos contables, fiscales y tributarios (IVA, ISLR, IGTF), integrada con facturación comercial.',
+        pros: [
+          'Excelente alineación con obligaciones tributarias venezolanas y libros fiscales.',
+          'Integración limpia entre facturación comercial, contabilidad y nómina.',
+          'Actualizaciones frecuentes ante cambios normativos del SENIAT.'
+        ],
+        cons: [
+          'Menor orientación nativa a entornos táctiles rápidos de cafetería o retail masivo.',
+          'Curva de aprendizaje moderada en perfiles exclusivamente de mostrador.'
+        ],
+        setupEstimate: 240,
+        stationScale: 0.5,
+        plans: {
+          basico: { min: 20, max: 40, features: 'Facturación básica / administrativo entrada (1 estación) y libros fiscales.' },
+          medio: { min: 45, max: 90, features: 'Suite administrativa multi-usuario, inventario, cuentas por cobrar y retenciones.' },
+          avanzado: { min: 95, max: 200, features: 'Administrativo + Contabilidad + Nómina para operación multi-empresa.' }
+        },
+        scores: { fiscal: 5, offline: 5, ease: 3, scalability: 4, value: 4, localSupport: 4 }
+      },
+      {
+        id: 'odoo',
+        name: 'Odoo ERP & POS',
+        shortName: 'Odoo',
+        deployType: 'nube',
+        deployLabel: 'Nube / Híbrido ERP',
+        fiscalStatus: 'partner',
+        fiscalLabel: 'Con Partner / Localización',
+        offlineLevel: 'Parcial',
+        offlineNote: 'El POS web almacena transacciones en navegador y sincroniza al recuperar señal.',
+        pricingSourceType: 'publica',
+        pricingSourceLabel: 'Lista pública + partner VE',
+        idealFor: 'Negocios en crecimiento digital, e-commerce omnicanal y empresas medianas tecnológicas.',
+        summary: 'Plataforma ERP modular de código abierto con POS táctil moderno. Su uso fiscal en Venezuela se implementa mediante localizaciones desarrolladas por partners especializados.',
+        pros: [
+          'Experiencia de usuario moderna en navegador, adaptable a tablet, PC y comercio electrónico.',
+          'Escalabilidad integral: CRM, inventario avanzado, e-commerce, compras y contabilidad.',
+          'Alternativa Community de licencia $0 (solo pagas hosting y configuración técnica).'
+        ],
+        cons: [
+          'La implantación fiscal venezolana (IGTF, BCV, imprenta/máquina fiscal) exige inversión en partner.',
+          'Un proyecto Enterprise a medida puede elevar significativamente el costo inicial.'
+        ],
+        setupEstimate: 480,
+        stationScale: 0.65,
+        plans: {
+          basico: { min: 10, max: 35, features: 'Community auto-hospedado (licencia $0 + VPS/hosting) o app única en nube.' },
+          medio: { min: 30, max: 75, features: 'Enterprise Standard lista global (~1–2 usuarios) + hosting/soporte ligero.' },
+          avanzado: { min: 80, max: 220, features: 'Enterprise Custom multi-usuario, localización VE, contabilidad e integraciones.' }
+        },
+        scores: { fiscal: 4, offline: 3, ease: 4, scalability: 5, value: 4, localSupport: 3 }
+      },
+      {
+        id: 'profit',
+        name: 'Profit Plus',
+        shortName: 'Profit Plus',
+        deployType: 'local',
+        deployLabel: 'Local / Corporativo',
+        fiscalStatus: 'nativa',
+        fiscalLabel: 'Nativa / Integrada',
+        offlineLevel: 'Alta',
+        offlineNote: 'Base de datos SQL Server en servidor propio con altísima estabilidad local.',
+        pricingSourceType: 'canal',
+        pricingSourceLabel: 'Est. canal local VE',
+        idealFor: 'Medianas y grandes empresas, mayoristas, farmacias grandes y cadenas multi-sucursal.',
+        summary: 'Suite administrativa y ERP venezolana de Softech Consultores. Reconocida por su robustez transaccional sobre SQL Server, auditoría interna y cumplimiento tributario riguroso.',
+        pros: [
+          'Alta capacidad de concurrencia y seguridad de datos sobre motor SQL Server.',
+          'Estándar consolidado en medianas y grandes empresas en Venezuela con auditores expertos.',
+          'Cobertura fiscal profunda, multi-almacén, nómina y contabilidad corporativa.'
+        ],
+        cons: [
+          'Mayor barrera de entrada económica (licencia inicial, servidor e implementación).',
+          'Sobredimensionado para microcomercios o emprendimientos de una sola caja.'
+        ],
+        setupEstimate: 550,
+        stationScale: 0.7,
+        plans: {
+          basico: { min: 45, max: 80, features: 'Edición PyME de entrada, pocas estaciones y operación comercial/POS base.' },
+          medio: { min: 85, max: 165, features: 'Operación mediana multi-caja, control financiero, inventario y fiscalidad completa.' },
+          avanzado: { min: 185, max: 420, features: 'Corporativo multi-sucursal, alto volumen SQL Server, contabilidad y nómina.' }
+        },
+        scores: { fiscal: 5, offline: 5, ease: 3, scalability: 5, value: 3, localSupport: 5 }
+      }
+    ];
+
+    const state = {
+      activeTab: 'matriz',
+      activePlan: 'basico',
+      chartPlan: 'basico',
+      currency: 'USD',
+      bcvRate: null,
+      search: '',
+      deployFilter: 'todos',
+      fiscalFilter: 'todos',
+      sort: 'precio_asc',
+      compareList: ['loyverse', 'a2', 'odoo'],
+      radarSelection: ['loyverse', 'a2', 'odoo']
+    };
+
+    const charts = {
+      priceRange: null,
+      tierComparison: null,
+      radar: null,
+      tco: null
+    };
+
+    function wrapLabel(text, maxChars) {
+      const limit = maxChars || 16;
+      if (!text || text.length <= limit) return text;
+      const words = text.split(' ');
+      const lines = [];
+      let current = '';
+      for (let i = 0; i < words.length; i++) {
+        const word = words[i];
+        if ((current + ' ' + word).trim().length <= limit) {
+          current = (current + ' ' + word).trim();
+        } else {
+          if (current) lines.push(current);
+          current = word;
+        }
+      }
+      if (current) lines.push(current);
+      return lines;
+    }
+
+    function formatMoney(usdAmount) {
+      const val = Number(usdAmount) || 0;
+      if (state.currency === 'VES' && state.bcvRate && state.bcvRate > 0) {
+        const bs = val * state.bcvRate;
+        return 'Bs. ' + bs.toLocaleString('es-VE', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+      }
+      return '$' + Math.round(val).toLocaleString('es-VE');
+    }
+
+    function formatRange(minUsd, maxUsd, suffix) {
+      const unit = suffix || '';
+      if (minUsd === 0 && maxUsd === 0) {
+        return formatMoney(0) + unit;
+      }
+      if (minUsd === maxUsd) {
+        return formatMoney(minUsd) + unit;
+      }
+      return formatMoney(minUsd) + ' – ' + formatMoney(maxUsd) + unit;
+    }
+
+    function getMidpoint(vendor, planKey) {
+      const p = vendor.plans[planKey];
+      return (p.min + p.max) / 2;
+    }
+
+    function getFilteredVendors() {
+      const q = state.search.trim().toLowerCase();
+      const targetPlan = state.activePlan === 'todos' ? 'medio' : state.activePlan;
+
+      const list = POS_DATA.filter(function(v) {
+        if (state.deployFilter !== 'todos' && v.deployType !== state.deployFilter) return false;
+        if (state.fiscalFilter !== 'todos' && v.fiscalStatus !== state.fiscalFilter) return false;
+        if (q) {
+          const hay = (
+            v.name + ' ' + v.deployLabel + ' ' + v.fiscalLabel + ' ' + v.offlineLevel + ' ' +
+            v.idealFor + ' ' + v.summary + ' ' + v.plans.basico.features + ' ' +
+            v.plans.medio.features + ' ' + v.plans.avanzado.features
+          ).toLowerCase();
+          if (hay.indexOf(q) === -1) return false;
+        }
+        return true;
+      });
+
+      list.sort(function(a, b) {
+        if (state.sort === 'precio_asc') {
+          return getMidpoint(a, targetPlan) - getMidpoint(b, targetPlan);
+        }
+        if (state.sort === 'precio_desc') {
+          return getMidpoint(b, targetPlan) - getMidpoint(a, targetPlan);
+        }
+        if (state.sort === 'fiscal_desc') {
+          return (b.scores.fiscal - a.scores.fiscal) || (getMidpoint(a, targetPlan) - getMidpoint(b, targetPlan));
+        }
+        return a.name.localeCompare(b.name, 'es');
+      });
+
+      return list;
+    }
+
+    function badgeFiscalHtml(status, label) {
+      if (status === 'nativa') {
+        return '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#EAF4EE] text-[#2E6F4E]">● ' + label + '</span>';
+      }
+      if (status === 'partner') {
+        return '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#FCF5E6] text-[#9A6B1E]">◆ ' + label + '</span>';
+      }
+      return '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#F1F5F9] text-[#64748B]">○ ' + label + '</span>';
+    }
+
+    function badgeSourceHtml(type, label) {
+      if (type === 'publica') {
+        return '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#EAF4EE] text-[#2E6F4E] whitespace-nowrap">' + label + '</span>';
+      }
+      return '<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#FBF0EB] text-[#B86443] whitespace-nowrap">' + label + '</span>';
+    }
+
+    function badgeOfflineHtml(level) {
+      if (level === 'Alta') {
+        return '<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#E8F1F2] text-[#185A60]">Alta</span>';
+      }
+      return '<span class="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-[#FCF5E6] text-[#9A6B1E]">Parcial</span>';
+    }
+
+    function renderKpis(vendors) {
+      const container = document.getElementById('kpiGrid');
+      const refPlan = state.activePlan === 'todos' ? 'medio' : state.activePlan;
+      const planLabel = refPlan === 'basico' ? 'Básico' : (refPlan === 'medio' ? 'Medio' : 'Avanzado');
+
+      if (!vendors.length) {
+        container.innerHTML =
+          '<div class="col-span-full bg-white border border-[#E6E0D6] rounded-2xl p-4 text-xs text-[#64748B]">Sin datos para calcular KPIs con los filtros actuales.</div>';
+        return;
+      }
+
+      const avgMin = vendors.reduce(function(acc, v) { return acc + v.plans[refPlan].min; }, 0) / vendors.length;
+      const avgMax = vendors.reduce(function(acc, v) { return acc + v.plans[refPlan].max; }, 0) / vendors.length;
+
+      const sortedByLow = vendors.slice().sort(function(a, b) {
+        return a.plans[refPlan].min - b.plans[refPlan].min;
+      });
+      const cheapest = sortedByLow[0];
+
+      const fiscalNatives = vendors.filter(function(v) { return v.fiscalStatus === 'nativa'; });
+      let cheapestFiscalText = 'Ninguna en filtro';
+      let cheapestFiscalSub = 'Ajuste el filtro fiscal';
+      if (fiscalNatives.length) {
+        fiscalNatives.sort(function(a, b) { return a.plans[refPlan].min - b.plans[refPlan].min; });
+        const best = fiscalNatives[0];
+        cheapestFiscalText = formatRange(best.plans[refPlan].min, best.plans[refPlan].max, '/mes');
+        cheapestFiscalSub = best.shortName + ' (Plan ' + planLabel + ')';
+      }
+
+      const currencyTag = (state.currency === 'VES' && state.bcvRate > 0) ? 'Bs. BCV ingresado' : 'USD ref. / mes';
+
+      container.innerHTML =
+        '<div class="bg-white border border-[#E6E0D6] rounded-2xl p-4 shadow-sm space-y-1">' +
+          '<p class="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">Rango Promedio (' + planLabel + ')</p>' +
+          '<p class="text-lg sm:text-xl font-extrabold text-[#1E293B] tabular-nums">' + formatRange(avgMin, avgMax, '') + '</p>' +
+          '<p class="text-[11px] text-[#64748B]">' + currencyTag + ' equiv.</p>' +
+        '</div>' +
+        '<div class="bg-white border border-[#E6E0D6] rounded-2xl p-4 shadow-sm space-y-1">' +
+          '<p class="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">Entrada más baja</p>' +
+          '<p class="text-lg sm:text-xl font-extrabold text-[#185A60] tabular-nums">' + formatRange(cheapest.plans[refPlan].min, cheapest.plans[refPlan].max, '') + '</p>' +
+          '<p class="text-[11px] text-[#475569] font-medium">' + cheapest.name + ' · ' + cheapest.deployLabel + '</p>' +
+        '</div>' +
+        '<div class="bg-white border border-[#E6E0D6] rounded-2xl p-4 shadow-sm space-y-1">' +
+          '<p class="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">Fiscal Nativa Accesible</p>' +
+          '<p class="text-lg sm:text-xl font-extrabold text-[#2E6F4E] tabular-nums">' + cheapestFiscalText + '</p>' +
+          '<p class="text-[11px] text-[#475569] font-medium">' + cheapestFiscalSub + '</p>' +
+        '</div>' +
+        '<div class="bg-white border border-[#E6E0D6] rounded-2xl p-4 shadow-sm space-y-1">' +
+          '<p class="text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">Opciones en Vista</p>' +
+          '<p class="text-lg sm:text-xl font-extrabold text-[#1E293B] tabular-nums">' + vendors.length + ' <span class="text-sm font-semibold text-[#64748B]">/ ' + POS_DATA.length + '</span></p>' +
+          '<p class="text-[11px] text-[#64748B]">' + fiscalNatives.length + ' con integración SENIAT nativa</p>' +
+        '</div>';
+    }
+
+    function renderMatrix() {
+      const vendors = getFilteredVendors();
+      renderKpis(vendors);
+
+      const table = document.getElementById('matrixTable');
+      const empty = document.getElementById('emptyFilterState');
+      const heading = document.getElementById('matrixHeading');
+      const countBadge = document.getElementById('matrixCountBadge');
+
+      countBadge.textContent = vendors.length + (vendors.length === 1 ? ' sistema mostrado' : ' sistemas mostrados');
+
+      if (!vendors.length) {
+        table.innerHTML = '';
+        empty.classList.remove('hidden');
+        return;
+      }
+      empty.classList.add('hidden');
+
+      const unitLabel = (state.currency === 'VES' && state.bcvRate > 0) ? 'Bs./mes' : 'USD/mes';
+
+      if (state.activePlan === 'todos') {
+        heading.textContent = 'Matriz Comparativa · Vista Integral de 3 Planes (equiv. ' + unitLabel + ')';
+        let html =
+          '<thead><tr class="border-b border-[#E6E0D6] bg-[#FEFDFB] text-[11px] uppercase tracking-wide text-[#64748B]">' +
+            '<th class="py-3 px-4 font-semibold">Sistema</th>' +
+            '<th class="py-3 px-4 font-semibold text-[#185A60]">Plan Básico</th>' +
+            '<th class="py-3 px-4 font-semibold text-[#B86443]">Plan Medio</th>' +
+            '<th class="py-3 px-4 font-semibold text-[#2E6F4E]">Plan Avanzado</th>' +
+            '<th class="py-3 px-4 font-semibold">Fiscal VE</th>' +
+            '<th class="py-3 px-4 font-semibold">Offline</th>' +
+            '<th class="py-3 px-4 font-semibold text-center">Radar</th>' +
+            '<th class="py-3 px-4 font-semibold text-right">Ficha</th>' +
+          '</tr></thead><tbody class="divide-y divide-[#EFEAE2] text-xs">';
+
+        vendors.forEach(function(v) {
+          const checked = state.compareList.indexOf(v.id) !== -1 ? 'checked' : '';
+          html +=
+            '<tr class="hover:bg-[#FAF8F5] transition-colors">' +
+              '<td class="py-3.5 px-4 align-top">' +
+                '<div class="font-bold text-[#1E293B]">' + v.name + '</div>' +
+                '<div class="text-[11px] text-[#64748B] mb-1">' + v.deployLabel + '</div>' +
+                badgeSourceHtml(v.pricingSourceType, v.pricingSourceLabel) +
+              '</td>' +
+              '<td class="py-3.5 px-4 align-top tabular-nums font-bold text-[#185A60] whitespace-nowrap">' + formatRange(v.plans.basico.min, v.plans.basico.max, '') + '<span class="block text-[10px] font-normal text-[#64748B]">/mes equiv.</span></td>' +
+              '<td class="py-3.5 px-4 align-top tabular-nums font-bold text-[#B86443] whitespace-nowrap">' + formatRange(v.plans.medio.min, v.plans.medio.max, '') + '<span class="block text-[10px] font-normal text-[#64748B]">/mes equiv.</span></td>' +
+              '<td class="py-3.5 px-4 align-top tabular-nums font-bold text-[#2E6F4E] whitespace-nowrap">' + formatRange(v.plans.avanzado.min, v.plans.avanzado.max, '') + '<span class="block text-[10px] font-normal text-[#64748B]">/mes equiv.</span></td>' +
+              '<td class="py-3.5 px-4 align-top">' + badgeFiscalHtml(v.fiscalStatus, v.fiscalLabel) + '</td>' +
+              '<td class="py-3.5 px-4 align-top">' + badgeOfflineHtml(v.offlineLevel) + '</td>' +
+              '<td class="py-3.5 px-4 align-top text-center">' +
+                '<input type="checkbox" data-compare-id="' + v.id + '" ' + checked + ' class="compare-check w-4 h-4 accent-[#185A60] cursor-pointer">' +
+              '</td>' +
+              '<td class="py-3.5 px-4 align-top text-right">' +
+                '<button type="button" data-detail-id="' + v.id + '" class="detail-btn px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[#E8F1F2] text-[#185A60] hover:bg-[#185A60] hover:text-white transition-colors whitespace-nowrap">Ver ficha</button>' +
+              '</td>' +
+            '</tr>';
+        });
+        html += '</tbody>';
+        table.innerHTML = html;
+      } else {
+        const planTitle = state.activePlan === 'basico' ? 'Plan Básico' : (state.activePlan === 'medio' ? 'Plan Medio' : 'Plan Avanzado');
+        heading.textContent = 'Matriz Comparativa · ' + planTitle + ' (Estimación mensual equiv. en ' + unitLabel + ')';
+        let html =
+          '<thead><tr class="border-b border-[#E6E0D6] bg-[#FEFDFB] text-[11px] uppercase tracking-wide text-[#64748B]">' +
+            '<th class="py-3 px-4 font-semibold">Sistema / Modelo</th>' +
+            '<th class="py-3 px-4 font-semibold">Rango Estimado</th>' +
+            '<th class="py-3 px-4 font-semibold">Fiscal VE (SENIAT)</th>' +
+            '<th class="py-3 px-4 font-semibold">Offline</th>' +
+            '<th class="py-3 px-4 font-semibold">Alcance típico del ' + planTitle + '</th>' +
+            '<th class="py-3 px-4 font-semibold text-center">Radar</th>' +
+            '<th class="py-3 px-4 font-semibold text-right">Detalle</th>' +
+          '</tr></thead><tbody class="divide-y divide-[#EFEAE2] text-xs">';
+
+        vendors.forEach(function(v) {
+          const p = v.plans[state.activePlan];
+          const checked = state.compareList.indexOf(v.id) !== -1 ? 'checked' : '';
+          html +=
+            '<tr class="hover:bg-[#FAF8F5] transition-colors">' +
+              '<td class="py-3.5 px-4 align-top">' +
+                '<div class="font-bold text-[#1E293B]">' + v.name + '</div>' +
+                '<div class="text-[11px] text-[#64748B] mb-1">' + v.deployLabel + '</div>' +
+                badgeSourceHtml(v.pricingSourceType, v.pricingSourceLabel) +
+              '</td>' +
+              '<td class="py-3.5 px-4 align-top whitespace-nowrap">' +
+                '<div class="text-sm font-extrabold text-[#185A60] tabular-nums">' + formatRange(p.min, p.max, '') + '</div>' +
+                '<div class="text-[10px] text-[#64748B]">' + (p.max === 0 ? 'Licencia base gratuita' : unitLabel + ' equiv.') + '</div>' +
+              '</td>' +
+              '<td class="py-3.5 px-4 align-top">' + badgeFiscalHtml(v.fiscalStatus, v.fiscalLabel) + '</td>' +
+              '<td class="py-3.5 px-4 align-top">' + badgeOfflineHtml(v.offlineLevel) + '</td>' +
+              '<td class="py-3.5 px-4 align-top text-[#475569] leading-relaxed max-w-xs">' + p.features + '</td>' +
+              '<td class="py-3.5 px-4 align-top text-center">' +
+                '<input type="checkbox" data-compare-id="' + v.id + '" ' + checked + ' class="compare-check w-4 h-4 accent-[#185A60] cursor-pointer">' +
+              '</td>' +
+              '<td class="py-3.5 px-4 align-top text-right">' +
+                '<button type="button" data-detail-id="' + v.id + '" class="detail-btn px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-[#E8F1F2] text-[#185A60] hover:bg-[#185A60] hover:text-white transition-colors whitespace-nowrap">Ver ficha</button>' +
+              '</td>' +
+            '</tr>';
+        });
+        html += '</tbody>';
+        table.innerHTML = html;
+      }
+
+      table.querySelectorAll('.detail-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          openDetailModal(btn.getAttribute('data-detail-id'));
+        });
+      });
+
+      table.querySelectorAll('.compare-check').forEach(function(cb) {
+        cb.addEventListener('change', function() {
+          const id = cb.getAttribute('data-compare-id');
+          if (cb.checked) {
+            if (state.compareList.length >= 3) {
+              cb.checked = false;
+              return;
+            }
+            if (state.compareList.indexOf(id) === -1) state.compareList.push(id);
+          } else {
+            state.compareList = state.compareList.filter(function(item) { return item !== id; });
+          }
+          renderCompareTray();
+        });
+      });
+
+      renderCompareTray();
+    }
+
+    function renderCompareTray() {
+      const tray = document.getElementById('compareTray');
+      const pills = document.getElementById('compareTrayPills');
+      if (state.activeTab !== 'matriz' || state.compareList.length === 0) {
+        tray.classList.add('hidden');
+        return;
+      }
+      tray.classList.remove('hidden');
+      pills.innerHTML = state.compareList.map(function(id) {
+        const v = POS_DATA.find(function(x) { return x.id === id; });
+        return '<span class="px-2 py-0.5 rounded-md bg-[#334155] text-white font-medium">' + v.shortName + '</span>';
+      }).join('');
+    }
+
+    function openDetailModal(id) {
+      const v = POS_DATA.find(function(item) { return item.id === id; });
+      if (!v) return;
+
+      document.getElementById('modalBadges').innerHTML =
+        badgeSourceHtml(v.pricingSourceType, v.pricingSourceLabel) + ' ' +
+        badgeFiscalHtml(v.fiscalStatus, v.fiscalLabel) + ' ' +
+        badgeOfflineHtml(v.offlineLevel);
+      document.getElementById('modalTitle').textContent = v.name;
+      document.getElementById('modalSubtitle').textContent = v.deployLabel + ' · Ideal para: ' + v.idealFor;
+
+      const prosHtml = v.pros.map(function(p) { return '<li class="flex gap-2"><span class="text-[#2E6F4E] font-bold">✓</span><span>' + p + '</span></li>'; }).join('');
+      const consHtml = v.cons.map(function(c) { return '<li class="flex gap-2"><span class="text-[#B86443] font-bold">✕</span><span>' + c + '</span></li>'; }).join('');
+
+      document.getElementById('modalBody').innerHTML =
+        '<p class="text-sm text-[#475569] leading-relaxed">' + v.summary + '</p>' +
+        '<div class="grid grid-cols-1 sm:grid-cols-3 gap-3">' +
+          '<div class="bg-[#FAF8F5] border border-[#E6E0D6] rounded-xl p-3 space-y-1">' +
+            '<p class="text-[10px] font-bold uppercase tracking-wide text-[#185A60]">Plan Básico</p>' +
+            '<p class="text-base font-extrabold text-[#1E293B] tabular-nums">' + formatRange(v.plans.basico.min, v.plans.basico.max, '') + '</p>' +
+            '<p class="text-[11px] text-[#475569]">' + v.plans.basico.features + '</p>' +
+          '</div>' +
+          '<div class="bg-[#FAF8F5] border border-[#E6E0D6] rounded-xl p-3 space-y-1">' +
+            '<p class="text-[10px] font-bold uppercase tracking-wide text-[#B86443]">Plan Medio</p>' +
+            '<p class="text-base font-extrabold text-[#1E293B] tabular-nums">' + formatRange(v.plans.medio.min, v.plans.medio.max, '') + '</p>' +
+            '<p class="text-[11px] text-[#475569]">' + v.plans.medio.features + '</p>' +
+          '</div>' +
+          '<div class="bg-[#FAF8F5] border border-[#E6E0D6] rounded-xl p-3 space-y-1">' +
+            '<p class="text-[10px] font-bold uppercase tracking-wide text-[#2E6F4E]">Plan Avanzado</p>' +
+            '<p class="text-base font-extrabold text-[#1E293B] tabular-nums">' + formatRange(v.plans.avanzado.min, v.plans.avanzado.max, '') + '</p>' +
+            '<p class="text-[11px] text-[#475569]">' + v.plans.avanzado.features + '</p>' +
+          '</div>' +
+        '</div>' +
+        '<div class="grid grid-cols-1 sm:grid-cols-2 gap-4">' +
+          '<div class="bg-[#EAF4EE]/60 border border-[#D4E9DC] rounded-xl p-3.5 space-y-2">' +
+            '<h4 class="font-bold text-[#2E6F4E] uppercase tracking-wide text-[11px]">Ventajas principales</h4>' +
+            '<ul class="space-y-1.5">' + prosHtml + '</ul>' +
+          '</div>' +
+          '<div class="bg-[#FBF0EB]/70 border border-[#F0D6CA] rounded-xl p-3.5 space-y-2">' +
+            '<h4 class="font-bold text-[#B86443] uppercase tracking-wide text-[11px]">Consideraciones / Riesgos</h4>' +
+            '<ul class="space-y-1.5">' + consHtml + '</ul>' +
+          '</div>' +
+        '</div>' +
+        '<div class="bg-[#FAF8F5] border border-[#E6E0D6] rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-2">' +
+          '<div>' +
+            '<p class="font-semibold text-[#1E293B]">Resiliencia offline: ' + v.offlineLevel + '</p>' +
+            '<p class="text-[#64748B]">' + v.offlineNote + ' Puesta en marcha est.: ' + formatMoney(v.setupEstimate) + ' ref.</p>' +
+          '</div>' +
+          '<button id="modalGoCalcBtn" type="button" class="px-3.5 py-2 rounded-lg font-semibold bg-[#185A60] text-white hover:bg-[#12454A] transition-colors">Simular en Calculadora TCO →</button>' +
+        '</div>';
+
+      document.getElementById('detailModal').classList.remove('hidden');
+      document.getElementById('modalGoCalcBtn').addEventListener('click', function() {
+        document.getElementById('detailModal').classList.add('hidden');
+        document.getElementById('calcVendor').value = v.id;
+        switchTab('calculadora');
+        updateCalculator();
+      });
+    }
+
+    function renderPriceRangeChart() {
+      const ctx = document.getElementById('priceRangeChart');
+      if (!ctx) return;
+
+      const plan = state.chartPlan;
+      const planText = plan === 'basico' ? 'Básico' : (plan === 'medio' ? 'Medio' : 'Avanzado');
+      const factor = (state.currency === 'VES' && state.bcvRate > 0) ? state.bcvRate : 1;
+      const unitText = factor > 1 ? 'Bs./mes' : 'USD/mes ref.';
+
+      const sorted = POS_DATA.slice().sort(function(a, b) {
+        return getMidpoint(a, plan) - getMidpoint(b, plan);
+      });
+
+      const labels = sorted.map(function(v) { return wrapLabel(v.name, 16); });
+      const dataRanges = sorted.map(function(v) {
+        const p = v.plans[plan];
+        if (p.min === 0 && p.max === 0) return [0, 0.4 * factor];
+        return [p.min * factor, p.max * factor];
+      });
+      const bgColors = sorted.map(function(v) {
+        return v.pricingSourceType === 'publica' ? 'rgba(46, 111, 78, 0.78)' : 'rgba(24, 90, 96, 0.80)';
+      });
+      const borderColors = sorted.map(function(v) {
+        return v.pricingSourceType === 'publica' ? '#2E6F4E' : '#185A60';
+      });
+
+      const lowest = sorted[0];
+      const highest = sorted[sorted.length - 1];
+      document.getElementById('rangeInsightText').textContent =
+        'En el Plan ' + planText + ', la banda más accesible corresponde a ' + lowest.name + ' (' +
+        formatRange(lowest.plans[plan].min, lowest.plans[plan].max, '/mes') +
+        ') y la banda superior a ' + highest.name + ' (' +
+        formatRange(highest.plans[plan].min, highest.plans[plan].max, '/mes') +
+        '). Las barras verdes indican referencias con lista pública internacional; las barras petróleo representan estimaciones de canal integrador local.';
+
+      if (charts.priceRange) charts.priceRange.destroy();
+
+      charts.priceRange = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: labels,
+          datasets: [{
+            label: 'Rango ' + planText + ' (' + unitText + ')',
+            data: dataRanges,
+            backgroundColor: bgColors,
+            borderColor: borderColors,
+            borderWidth: 1.5,
+            borderRadius: 6,
+            borderSkipped: false,
+            barPercentage: 0.62
+          }]
+        },
+        options: {
+          indexAxis: 'y',
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: { display: false },
+            tooltip: {
+              backgroundColor: '#1E293B',
+              padding: 10,
+              callbacks: {
+                title: function(items) {
+                  return sorted[items[0].dataIndex].name;
+                },
+                label: function(item) {
+                  const v = sorted[item.dataIndex];
+                  const p = v.plans[plan];
+                  return 'Rango est.: ' + formatRange(p.min, p.max, '/mes equiv.');
+                },
+                afterLabel: function(item) {
+                  const v = sorted[item.dataIndex];
+                  return ['Fuente: ' + v.pricingSourceLabel, 'Fiscal VE: ' + v.fiscalLabel];
+                }
+              }
+            }
+          },
+          scales: {
+            x: {
+              beginAtZero: true,
+              grid: { color: '#EFEAE2' },
+              title: { display: true, text: 'Equivalente mensual (' + unitText + ')', color: '#64748B', font: { size: 11 } },
+              ticks: {
+                color: '#475569',
+                font: { size: 11 },
+                callback: function(value) {
+                  return factor > 1 ? 'Bs. ' + Number(value).toLocaleString('es-VE', { maximumFractionDigits: 0 }) : '$' + value;
+                }
+              }
+            },
+            y: {
+              grid: { display: false },
+              ticks: { color: '#1E293B', font: { size: 11, weight: '600' } }
+            }
+          }
+        }
+      });
+    }
+
+    function renderTierComparisonChart() {
+      const ctx = document.getElementById('tierComparisonChart');
+      if (!ctx) return;
+
+      const factor = (state.currency === 'VES' && state.bcvRate > 0) ? state.bcvRate : 1;
+      const unitText = factor > 1 ? 'Bs./mes' : 'USD/mes ref.';
+
+      const labels = POS_DATA.map(function(v) { return wrapLabel(v.shortName, 16); });
+
+      if (charts.tierComparison) charts.tierComparison.destroy();
+
+      charts.tierComparison = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: labels,
+          datasets: [
+            {
+              label: 'Básico',
+              data: POS_DATA.map(function(v) { return getMidpoint(v, 'basico') * factor; }),
+              backgroundColor: 'rgba(24, 90, 96, 0.85)',
+              borderRadius: 4
+            },
+            {
+              label: 'Medio',
+              data: POS_DATA.map(function(v) { return getMidpoint(v, 'medio') * factor; }),
+              backgroundColor: 'rgba(184, 100, 67, 0.85)',
+              borderRadius: 4
+            },
+            {
+              label: 'Avanzado',
+              data: POS_DATA.map(function(v) { return getMidpoint(v, 'avanzado') * factor; }),
+              backgroundColor: 'rgba(46, 111, 78, 0.85)',
+              borderRadius: 4
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              position: 'top',
+              labels: { boxWidth: 12, font: { size: 11 }, color: '#334155' }
+            },
+            tooltip: {
+              backgroundColor: '#1E293B',
+              padding: 10,
+              callbacks: {
+                title: function(items) {
+                  return POS_DATA[items[0].dataIndex].name;
+                },
+                label: function(item) {
+                  const v = POS_DATA[item.dataIndex];
+                  const key = item.datasetIndex === 0 ? 'basico' : (item.datasetIndex === 1 ? 'medio' : 'avanzado');
+                  const p = v.plans[key];
+                  return item.dataset.label + ': ' + formatRange(p.min, p.max, '/mes') + ' (punto medio ' + formatMoney(getMidpoint(v, key)) + ')';
+                }
+              }
+            }
+          },
+          scales: {
+            y: {
+              beginAtZero: true,
+              grid: { color: '#EFEAE2' },
+              title: { display: true, text: unitText, color: '#64748B', font: { size: 11 } },
+              ticks: {
+                color: '#475569',
+                font: { size: 10 },
+                callback: function(value) {
+                  return factor > 1 ? 'Bs. ' + Number(value).toLocaleString('es-VE', { maximumFractionDigits: 0 }) : '$' + value;
+                }
+              }
+            },
+            x: {
+              grid: { display: false },
+              ticks: { color: '#1E293B', font: { size: 11 } }
+            }
+          }
+        }
+      });
+    }
+
+    function renderRadarChart() {
+      const ctx = document.getElementById('radarCapabilitiesChart');
+      if (!ctx) return;
+
+      const palette = [
+        { bg: 'rgba(24, 90, 96, 0.18)', border: '#185A60' },
+        { bg: 'rgba(184, 100, 67, 0.18)', border: '#B86443' },
+        { bg: 'rgba(46, 111, 78, 0.18)', border: '#2E6F4E' }
+      ];
+
+      const uniqueIds = [];
+      state.radarSelection.forEach(function(id) {
+        if (id && uniqueIds.indexOf(id) === -1) uniqueIds.push(id);
+      });
+
+      const datasets = uniqueIds.map(function(id, idx) {
+        const v = POS_DATA.find(function(item) { return item.id === id; });
+        return {
+          label: v.shortName,
+          data: [v.scores.fiscal, v.scores.offline, v.scores.ease, v.scores.scalability, v.scores.value, v.scores.localSupport],
+          backgroundColor: palette[idx].bg,
+          borderColor: palette[idx].border,
+          borderWidth: 2,
+          pointBackgroundColor: palette[idx].border,
+          pointRadius: 3
+        };
+      });
+
+      if (charts.radar) charts.radar.destroy();
+
+      charts.radar = new Chart(ctx, {
+        type: 'radar',
+        data: {
+          labels: [
+            wrapLabel('Cumplimiento Fiscal VE', 14),
+            wrapLabel('Operación Offline', 14),
+            wrapLabel('Facilidad de Uso', 14),
+            wrapLabel('Escalabilidad Multi-sede', 14),
+            wrapLabel('Costo-Valor Inicial', 14),
+            wrapLabel('Soporte Local', 14)
+          ],
+          datasets: datasets
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              position: 'top',
+              labels: { boxWidth: 12, font: { size: 11 }, color: '#334155' }
+            },
+            tooltip: {
+              backgroundColor: '#1E293B',
+              callbacks: {
+                label: function(item) {
+                  return item.dataset.label + ': ' + item.raw + ' / 5';
+                }
+              }
+            }
+          },
+          scales: {
+            r: {
+              min: 0,
+              max: 5,
+              ticks: { stepSize: 1, display: false },
+              grid: { color: '#E6E0D6' },
+              angleLines: { color: '#E6E0D6' },
+              pointLabels: { color: '#334155', font: { size: 10, weight: '600' } }
+            }
+          }
+        }
+      });
+    }
+
+    function updateCalculator() {
+      const vendorId = document.getElementById('calcVendor').value;
+      const planKey = document.getElementById('calcPlan').value;
+      const stations = parseInt(document.getElementById('calcStations').value, 10) || 1;
+      const fiscalMode = document.querySelector('input[name="calcFiscal"]:checked').value;
+      const fiscalUnitPrice = Math.max(0, parseFloat(document.getElementById('calcFiscalUnitPrice').value) || 0);
+      const includeBankPos = document.getElementById('calcBankPos').checked;
+      const includeHardware = document.getElementById('calcHardware').checked;
+      const includeSetup = document.getElementById('calcSetup').checked;
+
+      document.getElementById('calcStationsLabel').textContent = stations + (stations === 1 ? ' caja' : ' cajas');
+      document.getElementById('fiscalUnitPriceWrap').classList.toggle('hidden', fiscalMode !== 'maquina');
+
+      const v = POS_DATA.find(function(item) { return item.id === vendorId; });
+      const warningBox = document.getElementById('calcWarningBox');
+      const warningText = document.getElementById('calcWarningText');
+
+      if (v.fiscalStatus === 'sin_nativa' && fiscalMode !== 'ninguno') {
+        warningBox.classList.remove('hidden');
+        warningText.textContent = v.name + ' no integra nativamente impresoras fiscales SENIAT ni imprentas digitales locales. Considere costos adicionales de emisión paralela o evalúe un sistema local (Valery, a2, Saint, Galac, Profit Plus) u Odoo con partner VE.';
+      } else if (v.fiscalStatus === 'partner' && fiscalMode !== 'ninguno') {
+        warningBox.classList.remove('hidden');
+        warningText.textContent = 'En ' + v.name + ', la integración fiscal venezolana depende de módulos de localización de un partner certificado. Verifique que su presupuesto de implementación los contemple expresamente.';
+      } else {
+        warningBox.classList.add('hidden');
+      }
+
+      const baseMid = getMidpoint(v, planKey);
+      const softwareMonthly = baseMid * (1 + (stations - 1) * v.stationScale);
+      const softwareYear = softwareMonthly * 12;
+
+      const setupCapex = includeSetup ? v.setupEstimate * (1 + (stations - 1) * 0.25) : 0;
+
+      let fiscalCapex = 0;
+      let fiscalMonthly = 0;
+      if (fiscalMode === 'digital') {
+        fiscalCapex = 100;
+        fiscalMonthly = 25 + Math.max(0, stations - 1) * 10;
+      } else if (fiscalMode === 'maquina') {
+        fiscalCapex = fiscalUnitPrice * stations;
+        fiscalMonthly = 12 * stations;
+      }
+      const fiscalYearOpex = fiscalMonthly * 12;
+
+      const bankCapex = includeBankPos ? 200 * stations : 0;
+      const bankMonthly = includeBankPos ? 12 * stations : 0;
+      const bankYearOpex = bankMonthly * 12;
+
+      const hardwareCapex = includeHardware ? 550 * stations : 0;
+
+      const totalCapex = setupCapex + fiscalCapex + bankCapex + hardwareCapex;
+      const totalOpexMonthly = softwareMonthly + fiscalMonthly + bankMonthly;
+      const totalOpexYear = totalOpexMonthly * 12;
+      const totalYear1 = totalCapex + totalOpexYear;
+
+      document.getElementById('tcoCapexVal').textContent = formatMoney(totalCapex);
+      document.getElementById('tcoOpexMonthVal').textContent = formatMoney(totalOpexMonthly);
+      document.getElementById('tcoTotalVal').textContent = formatMoney(totalYear1);
+      document.getElementById('tcoPerStationVal').textContent = 'Prom. ' + formatMoney(totalYear1 / stations) + ' / caja';
+
+      const swPct = totalYear1 > 0 ? Math.round(((softwareYear + setupCapex) / totalYear1) * 100) : 0;
+      const hwPct = totalYear1 > 0 ? Math.round(((hardwareCapex + bankCapex + bankYearOpex) / totalYear1) * 100) : 0;
+      const fiPct = totalYear1 > 0 ? Math.max(0, 100 - swPct - hwPct) : 0;
+
+      document.getElementById('tcoNarrativeBox').innerHTML =
+        '<p class="font-bold text-[#1E293B] text-sm">Interpretación del escenario (' + v.name + ' · ' + stations + (stations === 1 ? ' caja' : ' cajas') + ')</p>' +
+        '<p>El <strong class="text-[#185A60]">software y parametrización</strong> representan aproximadamente el <strong>' + swPct + '%</strong> del presupuesto del primer año (' + formatMoney(softwareYear + setupCapex) + '). El componente de <strong class="text-[#B86443]">cumplimiento fiscal</strong> equivale al <strong>' + fiPct + '%</strong> (' + formatMoney(fiscalCapex + fiscalYearOpex) + '), y el <strong class="text-[#2E6F4E]">hardware de caja, respaldo UPS y datáfonos</strong> absorbe el <strong>' + hwPct + '%</strong> (' + formatMoney(hardwareCapex + bankCapex + bankYearOpex) + ').</p>' +
+        '<p class="text-[#64748B]">A partir del Año 2 (sin recomprar hardware ni impresoras fiscales), el gasto proyectado cae principalmente al componente recurrente anualizado (~' + formatMoney(totalOpexYear) + '/año ref., más eventuales pólizas de soporte o mantenimientos).</p>';
+
+      renderTcoChart({
+        setupCapex: setupCapex,
+        softwareYear: softwareYear,
+        fiscalCapex: fiscalCapex,
+        fiscalYearOpex: fiscalYearOpex,
+        otherCapex: hardwareCapex + bankCapex,
+        bankYearOpex: bankYearOpex
+      });
+    }
+
+    function renderTcoChart(d) {
+      const ctx = document.getElementById('tcoBreakdownChart');
+      if (!ctx) return;
+
+      const factor = (state.currency === 'VES' && state.bcvRate > 0) ? state.bcvRate : 1;
+      const unitText = factor > 1 ? 'Bs. (BCV manual)' : 'USD ref.';
+
+      const swArr = [d.setupCapex * factor, d.softwareYear * factor, (d.setupCapex + d.softwareYear) * factor];
+      const fiArr = [d.fiscalCapex * factor, d.fiscalYearOpex * factor, (d.fiscalCapex + d.fiscalYearOpex) * factor];
+      const hwArr = [d.otherCapex * factor, d.bankYearOpex * factor, (d.otherCapex + d.bankYearOpex) * factor];
+
+      if (charts.tco) charts.tco.destroy();
+
+      charts.tco = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: [wrapLabel('Inversión Inicial (CapEx)', 16), wrapLabel('Recurrente 12 Meses (OpEx)', 16), wrapLabel('Total Proyectado Año 1', 16)],
+          datasets: [
+            { label: 'Software e Implantación', data: swArr, backgroundColor: '#185A60', borderRadius: 4 },
+            { label: 'Fiscalidad (SENIAT)', data: fiArr, backgroundColor: '#B86443', borderRadius: 4 },
+            { label: 'Hardware, UPS y POS Bancario', data: hwArr, backgroundColor: '#2E6F4E', borderRadius: 4 }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: {
+            legend: {
+              position: 'top',
+              labels: { boxWidth: 12, font: { size: 11 }, color: '#334155' }
+            },
+            tooltip: {
+              backgroundColor: '#1E293B',
+              callbacks: {
+                label: function(item) {
+                  const valUsd = factor > 1 ? item.raw / factor : item.raw;
+                  return item.dataset.label + ': ' + formatMoney(valUsd);
+                }
+              }
+            }
+          },
+          scales: {
+            x: { stacked: true, grid: { display: false }, ticks: { color: '#1E293B', font: { size: 11, weight: '600' } } },
+            y: {
+              stacked: true,
+              beginAtZero: true,
+              grid: { color: '#EFEAE2' },
+              title: { display: true, text: unitText, color: '#64748B', font: { size: 11 } },
+              ticks: {
+                color: '#475569',
+                font: { size: 10 },
+                callback: function(value) {
+                  return factor > 1 ? 'Bs. ' + Number(value).toLocaleString('es-VE', { maximumFractionDigits: 0 }) : '$' + Number(value).toLocaleString('es-VE');
+                }
+              }
+            }
+          }
+        }
+      });
+    }
+
+    function renderAnalysisCharts() {
+      renderPriceRangeChart();
+      renderTierComparisonChart();
+      renderRadarChart();
+    }
+
+    function switchTab(tabId) {
+      state.activeTab = tabId;
+      document.querySelectorAll('.tab-panel').forEach(function(panel) {
+        panel.classList.add('hidden');
+      });
+      document.getElementById('tab-' + tabId).classList.remove('hidden');
+
+      document.querySelectorAll('.nav-tab').forEach(function(btn) {
+        const isActive = btn.getAttribute('data-tab') === tabId;
+        btn.classList.toggle('tab-btn-active', isActive);
+        btn.classList.toggle('tab-btn-inactive', !isActive);
+      });
+
+      renderCompareTray();
+
+      if (tabId === 'analisis') {
+        renderAnalysisCharts();
+      } else if (tabId === 'calculadora') {
+        updateCalculator();
+      } else if (tabId === 'matriz') {
+        renderMatrix();
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    function populateSelects() {
+      const calcVendor = document.getElementById('calcVendor');
+      const r1 = document.getElementById('radarSelect1');
+      const r2 = document.getElementById('radarSelect2');
+      const r3 = document.getElementById('radarSelect3');
+
+      const opts = POS_DATA.map(function(v) {
+        return '<option value="' + v.id + '">' + v.name + '</option>';
+      }).join('');
+
+      calcVendor.innerHTML = opts;
+      calcVendor.value = 'a2';
+
+      r1.innerHTML = opts;
+      r2.innerHTML = opts;
+      r3.innerHTML = opts;
+      syncRadarSelects();
+    }
+
+    function syncRadarSelects() {
+      document.getElementById('radarSelect1').value = state.radarSelection[0] || POS_DATA[0].id;
+      document.getElementById('radarSelect2').value = state.radarSelection[1] || POS_DATA[2].id;
+      document.getElementById('radarSelect3').value = state.radarSelection[2] || POS_DATA[5].id;
+    }
+
+    function updateCurrencyUI() {
+      const usdBtn = document.getElementById('currencyUsdBtn');
+      const vesBtn = document.getElementById('currencyVesBtn');
+      const bcvWrap = document.getElementById('bcvRateContainer');
+      const hint = document.getElementById('bcvRateHint');
+
+      if (state.currency === 'USD') {
+        usdBtn.className = 'px-3 py-1 text-xs font-semibold rounded-md transition-colors bg-[#185A60] text-white';
+        vesBtn.className = 'px-3 py-1 text-xs font-semibold rounded-md transition-colors text-[#475569] hover:text-[#185A60]';
+        bcvWrap.classList.add('hidden');
+        bcvWrap.classList.remove('flex');
+      } else {
+        vesBtn.className = 'px-3 py-1 text-xs font-semibold rounded-md transition-colors bg-[#185A60] text-white';
+        usdBtn.className = 'px-3 py-1 text-xs font-semibold rounded-md transition-colors text-[#475569] hover:text-[#185A60]';
+        bcvWrap.classList.remove('hidden');
+        bcvWrap.classList.add('flex');
+        if (state.bcvRate && state.bcvRate > 0) {
+          hint.textContent = 'Aplicando conversión manual: Bs. ' + state.bcvRate.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' / USD.';
+          hint.className = 'text-[10px] text-[#2E6F4E] font-medium';
+        } else {
+          hint.textContent = 'Sin tasa ingresada, se mostrarán montos en USD ref.';
+          hint.className = 'text-[10px] text-[#9A6B1E]';
+        }
+      }
+
+      renderMatrix();
+      if (state.activeTab === 'analisis') renderAnalysisCharts();
+      if (state.activeTab === 'calculadora') updateCalculator();
+    }
+
+    function bindEvents() {
+      document.querySelectorAll('.nav-tab').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          switchTab(btn.getAttribute('data-tab'));
+        });
+      });
+
+      document.getElementById('currencyUsdBtn').addEventListener('click', function() {
+        state.currency = 'USD';
+        updateCurrencyUI();
+      });
+      document.getElementById('currencyVesBtn').addEventListener('click', function() {
+        state.currency = 'VES';
+        updateCurrencyUI();
+      });
+      document.getElementById('bcvRateInput').addEventListener('input', function(e) {
+        const val = parseFloat(e.target.value);
+        state.bcvRate = (!isNaN(val) && val > 0) ? val : null;
+        updateCurrencyUI();
+      });
+
+      document.querySelectorAll('.plan-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          state.activePlan = btn.getAttribute('data-plan');
+          document.querySelectorAll('.plan-btn').forEach(function(b) {
+            const active = b === btn;
+            b.className = active
+              ? 'plan-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all bg-[#185A60] text-white'
+              : 'plan-btn px-3 py-1.5 rounded-lg text-xs font-semibold transition-all bg-[#F1ECE4] text-[#334155] hover:bg-[#E5DFD5]';
+          });
+          renderMatrix();
+        });
+      });
+
+      document.querySelectorAll('.chart-plan-btn').forEach(function(btn) {
+        btn.addEventListener('click', function() {
+          state.chartPlan = btn.getAttribute('data-chart-plan');
+          document.querySelectorAll('.chart-plan-btn').forEach(function(b) {
+            const active = b === btn;
+            b.className = active
+              ? 'chart-plan-btn px-3 py-1 rounded-md text-xs font-semibold transition-all bg-[#185A60] text-white'
+              : 'chart-plan-btn px-3 py-1 rounded-md text-xs font-semibold transition-all text-[#334155]';
+          });
+          renderPriceRangeChart();
+        });
+      });
+
+      document.getElementById('searchInput').addEventListener('input', function(e) {
+        state.search = e.target.value;
+        renderMatrix();
+      });
+      document.getElementById('deployFilter').addEventListener('change', function(e) {
+        state.deployFilter = e.target.value;
+        renderMatrix();
+      });
+      document.getElementById('fiscalFilter').addEventListener('change', function(e) {
+        state.fiscalFilter = e.target.value;
+        renderMatrix();
+      });
+      document.getElementById('sortSelect').addEventListener('change', function(e) {
+        state.sort = e.target.value;
+        renderMatrix();
+      });
+
+      document.getElementById('resetFiltersBtn').addEventListener('click', function() {
+        state.search = '';
+        state.deployFilter = 'todos';
+        state.fiscalFilter = 'todos';
+        state.sort = 'precio_asc';
+        document.getElementById('searchInput').value = '';
+        document.getElementById('deployFilter').value = 'todos';
+        document.getElementById('fiscalFilter').value = 'todos';
+        document.getElementById('sortSelect').value = 'precio_asc';
+        renderMatrix();
+      });
+
+      document.getElementById('clearCompareBtn').addEventListener('click', function() {
+        state.compareList = [];
+        renderMatrix();
+      });
+
+      document.getElementById('goRadarBtn').addEventListener('click', function() {
+        if (state.compareList.length) {
+          state.radarSelection = state.compareList.slice(0, 3);
+          while (state.radarSelection.length < 3) {
+            const fallback = POS_DATA.find(function(v) { return state.radarSelection.indexOf(v.id) === -1; });
+            if (fallback) state.radarSelection.push(fallback.id);
+          }
+          syncRadarSelects();
+        }
+        switchTab('analisis');
+      });
+
+      ['radarSelect1', 'radarSelect2', 'radarSelect3'].forEach(function(id, idx) {
+        document.getElementById(id).addEventListener('change', function(e) {
+          state.radarSelection[idx] = e.target.value;
+          renderRadarChart();
+        });
+      });
+
+      ['calcVendor', 'calcPlan', 'calcStations', 'calcFiscalUnitPrice', 'calcBankPos', 'calcHardware', 'calcSetup'].forEach(function(id) {
+        document.getElementById(id).addEventListener('input', updateCalculator);
+        document.getElementById(id).addEventListener('change', updateCalculator);
+      });
+      document.querySelectorAll('input[name="calcFiscal"]').forEach(function(radio) {
+        radio.addEventListener('change', updateCalculator);
+      });
+
+      document.getElementById('closeModalBtn').addEventListener('click', function() {
+        document.getElementById('detailModal').classList.add('hidden');
+      });
+      document.getElementById('detailModal').addEventListener('click', function(e) {
+        if (e.target.id === 'detailModal') {
+          document.getElementById('detailModal').classList.add('hidden');
+        }
+      });
+      document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') {
+          document.getElementById('detailModal').classList.add('hidden');
+        }
+      });
+    }
+
+    document.addEventListener('DOMContentLoaded', function() {
+      populateSelects();
+      bindEvents();
+      renderMatrix();
+      updateCalculator();
+    });
+  </script>
+</body>
+</html>
