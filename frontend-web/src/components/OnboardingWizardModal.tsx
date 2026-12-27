@@ -10,6 +10,7 @@ import {
 import { User, XionPayPlan, SystemPreferences, Role, Branch } from '../types';
 import { api, applySystemPreferences, DEFAULT_PREFERENCES } from '../services/api';
 import { QrCodeSvg } from './QrCodeSvg';
+import { LocationMapPicker } from './LocationMapPicker';
 
 interface OnboardingWizardModalProps {
   currentUser: User;
@@ -122,8 +123,41 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
   const [companyPhoneDigits, setCompanyPhoneDigits] = useState('');
   const [companyEmail, setCompanyEmail] = useState(currentUser.email || '');
   const [companyAddress, setCompanyAddress] = useState('');
+  const [businessMode, setBusinessMode] = useState<'physical' | 'digital'>('physical');
   const [deviceLat, setDeviceLat] = useState<number | null>(null);
   const [deviceLng, setDeviceLng] = useState<number | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  const clearFieldError = (field: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
+
+  const focusFirstError = (errors: Record<string, string>) => {
+    const firstKey = Object.keys(errors)[0];
+    if (!firstKey) return;
+    requestAnimationFrame(() => {
+      const container = document.querySelector(`[data-field="${firstKey}"]`) as HTMLElement | null;
+      if (container) {
+        container.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const input = container.querySelector('input, select, textarea') as HTMLElement | null;
+        if (input) {
+          setTimeout(() => input.focus({ preventScroll: true }), 260);
+        }
+      }
+    });
+  };
+
+  const fieldInputClass = (field: string, base: string) =>
+    `${base} ${
+      fieldErrors[field]
+        ? 'border-rose-500 ring-2 ring-rose-500/30 focus:border-rose-500'
+        : 'border-slate-700/80 focus:border-[#FF7315]'
+    }`;
 
   // Capturar ubicación actual del dispositivo como ubicación predeterminada del negocio
   useEffect(() => {
@@ -480,8 +514,13 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
           tax_id: finalTaxId,
           phone: finalCompanyPhone,
           email: companyEmail.trim(),
-          address: companyAddress.trim() || 'Sede Principal',
-          ...(deviceLat !== null && deviceLng !== null ? { latitude: deviceLat, longitude: deviceLng } : {})
+          address:
+            businessMode === 'digital'
+              ? 'Negocio no físico'
+              : companyAddress.trim() || 'Sede Principal',
+          ...(businessMode === 'physical' && deviceLat !== null && deviceLng !== null
+            ? { latitude: deviceLat, longitude: deviceLng }
+            : {})
         },
         additional_companies: additionalCompanies.map(c => ({
           trade_name: c.trade_name,
@@ -1182,28 +1221,32 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
               
               {/* Sección Personal */}
               <div className="bg-slate-950/50 p-4 sm:p-5 rounded-2xl border border-slate-800 space-y-3">
-                <div className="flex items-center gap-2 text-cyan-400 text-xs font-bold uppercase tracking-wider">
+                <div className="flex items-center gap-2 text-[#FF7315] text-xs font-bold uppercase tracking-wider">
                   <UserCheck className="w-4 h-4" />
-                  <span>1. Tus Datos Personales de Acceso</span>
+                  <span>1. Tus datos</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="block text-slate-400 font-semibold mb-1">Nombre Completo (Solo Letras) *</label>
+                  <div data-field="fullName">
+                    <label className="block text-slate-400 font-semibold mb-1">Nombre *</label>
                     <input
                       type="text"
                       value={fullName}
-                      onChange={(e) => setFullName(e.target.value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]/g, ''))}
+                      onChange={(e) => {
+                        setFullName(e.target.value.replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]/g, ''));
+                        clearFieldError('fullName');
+                      }}
                       placeholder="Ej. Roberto Morales"
-                      className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-cyan-400 min-h-[44px]"
+                      className={fieldInputClass('fullName', 'w-full bg-slate-900 border rounded-xl px-3 py-2 text-slate-100 focus:outline-none min-h-[44px]')}
                     />
+                    {fieldErrors.fullName && <p className="text-[11px] text-rose-400 mt-1">{fieldErrors.fullName}</p>}
                   </div>
-                  <div>
-                    <label className="block text-slate-400 font-semibold mb-1">Teléfono Personal / WhatsApp *</label>
+                  <div data-field="personalPhone">
+                    <label className="block text-slate-400 font-semibold mb-1">Teléfono *</label>
                     <div className="flex gap-2">
                       <select
                         value={personalAreaCode}
                         onChange={(e) => setPersonalAreaCode(e.target.value)}
-                        className="w-28 bg-slate-900 border border-slate-700/80 rounded-xl px-2 py-2 text-slate-200 font-bold focus:outline-none focus:border-cyan-400 shrink-0 min-h-[44px]"
+                        className="w-28 bg-slate-900 border border-slate-700/80 rounded-xl px-2 py-2 text-slate-200 font-bold focus:outline-none focus:border-[#FF7315] shrink-0 min-h-[44px]"
                       >
                         {MOBILE_AREA_CODES.map((item) => (
                           <option key={item.code} value={item.code} className="bg-slate-900 text-white">
@@ -1217,78 +1260,124 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
                         pattern="[0-9]*"
                         maxLength={7}
                         value={personalPhoneDigits}
-                        onChange={(e) => setPersonalPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 7))}
+                        onChange={(e) => {
+                          setPersonalPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 7));
+                          clearFieldError('personalPhone');
+                        }}
                         placeholder="1234567"
-                        className="flex-1 bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-cyan-400 min-h-[44px]"
+                        className={fieldInputClass('personalPhone', 'flex-1 bg-slate-900 border rounded-xl px-3 py-2 text-slate-100 font-mono focus:outline-none min-h-[44px]')}
                       />
                     </div>
+                    {fieldErrors.personalPhone && <p className="text-[11px] text-rose-400 mt-1">{fieldErrors.personalPhone}</p>}
                   </div>
                 </div>
               </div>
 
-              {/* Sección Compañía Principal */}
+              {/* Sección Negocio Principal */}
               <div className="bg-slate-950/50 p-4 sm:p-5 rounded-2xl border border-slate-800 space-y-3">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2 text-cyan-400 text-xs font-bold uppercase tracking-wider">
+                  <div className="flex items-center gap-2 text-[#FF7315] text-xs font-bold uppercase tracking-wider">
                     <Building2 className="w-4 h-4" />
-                    <span>2. Datos de tu Compañía Principal</span>
+                    <span>2. Tu negocio</span>
                   </div>
-                  <span className="text-[10px] text-cyan-300 bg-cyan-950/80 border border-cyan-800 px-2 py-0.5 rounded-full font-mono">
-                    Sede Matriz
-                  </span>
+                </div>
+
+                {/* Tipo de Negocio: Físico vs No Físico */}
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBusinessMode('physical');
+                      clearFieldError('companyAddress');
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      businessMode === 'physical'
+                        ? 'bg-[#FF7315]/15 border-[#FF7315] text-slate-100'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="font-bold flex items-center gap-1.5">
+                      <Store className="w-4 h-4 text-[#FF7315]" />
+                      <span>Negocio físico</span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">Tienda o local con ubicación</div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBusinessMode('digital');
+                      clearFieldError('companyAddress');
+                    }}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      businessMode === 'digital'
+                        ? 'bg-[#FF7315]/15 border-[#FF7315] text-slate-100'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <div className="font-bold flex items-center gap-1.5">
+                      <Globe className="w-4 h-4 text-[#FF7315]" />
+                      <span>Negocio no físico</span>
+                    </div>
+                    <div className="text-[11px] text-slate-400 mt-0.5">Online, delivery o servicios</div>
+                  </button>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div>
-                    <label className="block text-slate-400 font-semibold mb-1">Nombre Comercial (Marca) *</label>
+                  <div data-field="companyTradeName">
+                    <label className="block text-slate-400 font-semibold mb-1">Nombre del negocio *</label>
                     <input
                       type="text"
                       value={companyTradeName}
-                      onChange={(e) => setCompanyTradeName(e.target.value)}
-                      placeholder="Ej. Supermercados Xion"
-                      className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-cyan-400 min-h-[44px]"
+                      onChange={(e) => {
+                        setCompanyTradeName(e.target.value);
+                        clearFieldError('companyTradeName');
+                      }}
+                      placeholder="Ej. Bodega Central"
+                      className={fieldInputClass('companyTradeName', 'w-full bg-slate-900 border rounded-xl px-3 py-2 text-slate-100 focus:outline-none min-h-[44px]')}
                     />
+                    {fieldErrors.companyTradeName && <p className="text-[11px] text-rose-400 mt-1">{fieldErrors.companyTradeName}</p>}
                   </div>
                   <div>
-                    <label className="block text-slate-400 font-semibold mb-1">Razón Social Legal</label>
+                    <label className="block text-slate-400 font-semibold mb-1">Razón social</label>
                     <input
                       type="text"
                       value={companyLegalName}
                       onChange={(e) => setCompanyLegalName(e.target.value)}
-                      placeholder="Ej. Comercializadora Xion C.A."
-                      className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-cyan-400 min-h-[44px]"
+                      placeholder="Opcional"
+                      className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-[#FF7315] min-h-[44px]"
                     />
                   </div>
 
-                  {/* Cédula vs RIF Selector */}
-                  <div className="sm:col-span-2 bg-slate-900/60 p-3 rounded-xl border border-slate-800 space-y-2">
+                  {/* Cédula vs RIF */}
+                  <div data-field="docNumber" className="sm:col-span-2 bg-slate-900/60 p-3 rounded-xl border border-slate-800 space-y-2">
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1.5">
                       <label className="text-slate-300 font-bold text-xs">
-                        {docType === 'V' || docType === 'E' ? 'Cédula de Identidad de Propietario *' : 'RIF Fiscal de la Empresa *'}
+                        {docType === 'V' || docType === 'E' ? 'Cédula *' : 'RIF *'}
                       </label>
                       <div className="flex bg-slate-950 p-0.5 rounded-lg border border-slate-800 text-[11px] font-bold self-start sm:self-auto">
                         {(['V', 'J', 'E', 'G'] as DocType[]).map((t) => (
                           <button
                             key={t}
                             type="button"
-                            onClick={() => setDocType(t)}
+                            onClick={() => {
+                              setDocType(t);
+                              clearFieldError('docNumber');
+                              clearFieldError('docCheckDigit');
+                            }}
                             className={`px-2.5 py-1 rounded-md transition-all ${
                               docType === t
-                                ? 'bg-cyan-500 text-slate-950 font-black shadow-sm'
+                                ? 'bg-[#FF7315] text-white font-bold shadow-sm'
                                 : 'text-slate-400 hover:text-white'
                             }`}
                           >
-                            {t === 'V' && 'V (Cédula)'}
-                            {t === 'J' && 'J (RIF)'}
-                            {t === 'E' && 'E (Extranjero)'}
-                            {t === 'G' && 'G (Gob)'}
+                            {t}
                           </button>
                         ))}
                       </div>
                     </div>
 
                     <div className="flex gap-2">
-                      <div className="w-14 bg-slate-950 border border-slate-700 rounded-xl flex items-center justify-center font-mono font-black text-cyan-400 text-xs shrink-0 min-h-[44px]">
+                      <div className="w-14 bg-slate-950 border border-slate-700 rounded-xl flex items-center justify-center font-mono font-black text-[#FF7315] text-xs shrink-0 min-h-[44px]">
                         {docType}-
                       </div>
                       <input
@@ -1297,12 +1386,15 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
                         pattern="[0-9]*"
                         maxLength={9}
                         value={docNumber}
-                        onChange={(e) => setDocNumber(e.target.value.replace(/\D/g, '').slice(0, 9))}
-                        placeholder={docType === 'V' || docType === 'E' ? 'Ej. 24123456 (Cédula)' : 'Ej. 50123456'}
-                        className="flex-1 bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-cyan-400 min-h-[44px]"
+                        onChange={(e) => {
+                          setDocNumber(e.target.value.replace(/\D/g, '').slice(0, 9));
+                          clearFieldError('docNumber');
+                        }}
+                        placeholder={docType === 'V' || docType === 'E' ? '24123456' : '50123456'}
+                        className={fieldInputClass('docNumber', 'flex-1 bg-slate-900 border rounded-xl px-3 py-2 text-slate-100 font-mono focus:outline-none min-h-[44px]')}
                       />
                       {(docType === 'J' || docType === 'G') && (
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div data-field="docCheckDigit" className="flex items-center gap-1 shrink-0">
                           <span className="text-slate-500 font-mono">-</span>
                           <input
                             type="text"
@@ -1310,25 +1402,28 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
                             pattern="[0-9]*"
                             maxLength={1}
                             value={docCheckDigit}
-                            onChange={(e) => setDocCheckDigit(e.target.value.replace(/\D/g, '').slice(0, 1))}
-                            placeholder="0-9"
-                            className="w-12 bg-slate-900 border border-slate-700/80 rounded-xl text-center py-2 text-slate-100 font-mono font-bold focus:outline-none focus:border-cyan-400 min-h-[44px]"
+                            onChange={(e) => {
+                              setDocCheckDigit(e.target.value.replace(/\D/g, '').slice(0, 1));
+                              clearFieldError('docCheckDigit');
+                            }}
+                            placeholder="0"
+                            className={fieldInputClass('docCheckDigit', 'w-12 bg-slate-900 border rounded-xl text-center py-2 text-slate-100 font-mono font-bold focus:outline-none min-h-[44px]')}
                           />
                         </div>
                       )}
                     </div>
-                    <span className="text-[10px] text-slate-500 font-mono block">
-                      Identificación formateada: <strong className="text-cyan-400">{getFullTaxId(docType, docNumber, docCheckDigit) || 'Incompleta'}</strong>
-                    </span>
+                    {(fieldErrors.docNumber || fieldErrors.docCheckDigit) && (
+                      <p className="text-[11px] text-rose-400">{fieldErrors.docNumber || fieldErrors.docCheckDigit}</p>
+                    )}
                   </div>
 
-                  <div>
-                    <label className="block text-slate-400 font-semibold mb-1">Teléfono Comercial *</label>
+                  <div data-field="companyPhone">
+                    <label className="block text-slate-400 font-semibold mb-1">Teléfono del negocio</label>
                     <div className="flex gap-2">
                       <select
                         value={companyAreaCode}
                         onChange={(e) => setCompanyAreaCode(e.target.value)}
-                        className="w-28 bg-slate-900 border border-slate-700/80 rounded-xl px-2 py-2 text-slate-200 font-bold focus:outline-none focus:border-cyan-400 shrink-0 min-h-[44px]"
+                        className="w-28 bg-slate-900 border border-slate-700/80 rounded-xl px-2 py-2 text-slate-200 font-bold focus:outline-none focus:border-[#FF7315] shrink-0 min-h-[44px]"
                       >
                         {COMMERCIAL_AREA_CODES.map((item) => (
                           <option key={item.code} value={item.code} className="bg-slate-900 text-white">
@@ -1342,34 +1437,61 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
                         pattern="[0-9]*"
                         maxLength={7}
                         value={companyPhoneDigits}
-                        onChange={(e) => setCompanyPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 7))}
-                        placeholder="1234567"
-                        className="flex-1 bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 font-mono focus:outline-none focus:border-cyan-400 min-h-[44px]"
+                        onChange={(e) => {
+                          setCompanyPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 7));
+                          clearFieldError('companyPhone');
+                        }}
+                        placeholder="Opcional"
+                        className={fieldInputClass('companyPhone', 'flex-1 bg-slate-900 border rounded-xl px-3 py-2 text-slate-100 font-mono focus:outline-none min-h-[44px]')}
                       />
                     </div>
+                    {fieldErrors.companyPhone && <p className="text-[11px] text-rose-400 mt-1">{fieldErrors.companyPhone}</p>}
                   </div>
 
                   <div>
-                    <label className="block text-slate-400 font-semibold mb-1">Correo Electrónico Comercial</label>
+                    <label className="block text-slate-400 font-semibold mb-1">Correo</label>
                     <input
                       type="email"
                       value={companyEmail}
                       onChange={(e) => setCompanyEmail(e.target.value)}
-                      placeholder="contacto@empresa.com"
-                      className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-cyan-400 min-h-[44px]"
+                      placeholder="correo@negocio.com"
+                      className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-[#FF7315] min-h-[44px]"
                     />
                   </div>
 
-                  <div className="sm:col-span-2">
-                    <label className="block text-slate-400 font-semibold mb-1">Dirección Fiscal / Principal *</label>
-                    <input
-                      type="text"
-                      value={companyAddress}
-                      onChange={(e) => setCompanyAddress(e.target.value)}
-                      placeholder="Calle, Sector, Ciudad, Estado"
-                      className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-cyan-400 min-h-[44px]"
-                    />
-                  </div>
+                  {/* Dirección + Mapa solo para Negocio Físico */}
+                  {businessMode === 'physical' && (
+                    <>
+                      <div data-field="companyAddress" className="sm:col-span-2">
+                        <label className="block text-slate-400 font-semibold mb-1">Dirección *</label>
+                        <input
+                          type="text"
+                          value={companyAddress}
+                          onChange={(e) => {
+                            setCompanyAddress(e.target.value);
+                            clearFieldError('companyAddress');
+                          }}
+                          placeholder="Calle, sector, ciudad"
+                          className={fieldInputClass('companyAddress', 'w-full bg-slate-900 border rounded-xl px-3 py-2 text-slate-100 focus:outline-none min-h-[44px]')}
+                        />
+                        {fieldErrors.companyAddress && <p className="text-[11px] text-rose-400 mt-1">{fieldErrors.companyAddress}</p>}
+                      </div>
+
+                      <div className="sm:col-span-2 space-y-1.5">
+                        <label className="block text-slate-400 font-semibold">Ubicación en el mapa</label>
+                        <LocationMapPicker
+                          latitude={deviceLat ?? 0}
+                          longitude={deviceLng ?? 0}
+                          autoLocateIfEmpty={true}
+                          height="240px"
+                          onChange={({ lat, lng }) => {
+                            setDeviceLat(lat);
+                            setDeviceLng(lng);
+                          }}
+                        />
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -1833,50 +1955,51 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    const errs: Record<string, string> = {};
                     if (step === 1) {
                       if (!fullName.trim() || fullName.trim().length < 3) {
-                        setErrorMsg('Por favor ingresa tu nombre completo (mínimo 3 letras, solo letras y espacios).');
-                        return;
+                        errs.fullName = 'Ingresa tu nombre (mín. 3 letras).';
                       }
                       if (personalPhoneDigits.length !== 7) {
-                        setErrorMsg('El teléfono personal celular debe contener exactamente 7 dígitos numéricos tras el código de área.');
-                        return;
+                        errs.personalPhone = 'Ingresa los 7 dígitos de tu teléfono.';
                       }
                       if (!companyTradeName.trim()) {
-                        setErrorMsg('Por favor ingresa el nombre comercial de la empresa.');
-                        return;
+                        errs.companyTradeName = 'Ingresa el nombre del negocio.';
                       }
                       if (docNumber.length < 6) {
-                        setErrorMsg('El número de Cédula o RIF debe contener al menos 6 dígitos numéricos.');
-                        return;
+                        errs.docNumber = 'Mínimo 6 dígitos.';
                       }
                       if ((docType === 'J' || docType === 'G') && !docCheckDigit) {
-                        setErrorMsg('Para RIF Jurídico o Gubernamental debes ingresar el dígito verificador final (0-9).');
-                        return;
+                        errs.docCheckDigit = 'Falta el último dígito del RIF.';
                       }
                       if (companyPhoneDigits && companyPhoneDigits.length !== 7) {
-                        setErrorMsg('El teléfono comercial debe contener exactamente 7 dígitos numéricos tras el código de área.');
-                        return;
+                        errs.companyPhone = 'Debe tener 7 dígitos.';
                       }
-                      if (!companyAddress.trim()) {
-                        setErrorMsg('Por favor ingresa la dirección fiscal o sede de la empresa.');
-                        return;
+                      if (businessMode === 'physical' && !companyAddress.trim()) {
+                        errs.companyAddress = 'Ingresa la dirección del local.';
                       }
                     }
                     if (step === 2) {
                       if (!exchangeRate || Number(exchangeRate) <= 0) {
-                        setErrorMsg('La tasa de cambio oficial debe ser un valor numérico positivo mayor a 0.');
-                        return;
+                        errs.exchangeRate = 'Ingresa una tasa mayor a 0.';
                       }
                       if (enableTaxes && (Number(taxRate) < 0 || Number(taxRate) > 100)) {
-                        setErrorMsg('La tasa de IVA debe encontrarse entre 0% y 100%.');
-                        return;
+                        errs.taxRate = 'Debe estar entre 0% y 100%.';
                       }
                     }
+
+                    if (Object.keys(errs).length > 0) {
+                      setFieldErrors(errs);
+                      setErrorMsg('Revisa los campos marcados en rojo.');
+                      focusFirstError(errs);
+                      return;
+                    }
+
+                    setFieldErrors({});
                     setErrorMsg(null);
                     setStep((step + 1) as any);
                   }}
-                  className="px-4 sm:px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-xs shadow-lg shadow-cyan-500/20 flex items-center gap-2 transition-all min-h-[44px] active:scale-95"
+                  className="px-4 sm:px-6 py-2.5 rounded-xl bg-[#FF7315] hover:bg-[#e5620c] text-white font-bold text-xs flex items-center gap-2 transition-all min-h-[44px] active:scale-95"
                 >
                   <span>Continuar</span>
                   <ArrowRight className="w-3.5 h-3.5" />

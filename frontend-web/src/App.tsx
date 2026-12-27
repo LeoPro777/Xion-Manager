@@ -164,6 +164,18 @@ export const App: React.FC = () => {
 
   const needsOnboarding = !isExistingUserInDb && !isLocallyCompleted && (currentUser.is_new_user === true || currentUser.onboarding_completed === false);
 
+  // No renderizar la aplicación principal hasta completar el formulario inicial
+  if (needsOnboarding) {
+    return (
+      <OnboardingWizardModal
+        currentUser={currentUser}
+        onCompleted={(updatedUser) => {
+          handleUpdateUser(updatedUser);
+        }}
+      />
+    );
+  }
+
   const renderContent = () => {
     switch (activeTab) {
       case 'dashboard':
@@ -203,26 +215,15 @@ export const App: React.FC = () => {
 
 
   return (
-    <>
-      <DashboardLayout 
-        activeTab={activeTab} 
-        setActiveTab={handleTabChange}
-        currentUser={currentUser}
-        setCurrentUser={handleUpdateUser}
-        onLogout={handleLogout}
-      >
-        {renderContent()}
-      </DashboardLayout>
-
-      {needsOnboarding && (
-        <OnboardingWizardModal
-          currentUser={currentUser}
-          onCompleted={(updatedUser) => {
-            handleUpdateUser(updatedUser);
-          }}
-        />
-      )}
-    </>
+    <DashboardLayout
+      activeTab={activeTab}
+      setActiveTab={handleTabChange}
+      currentUser={currentUser}
+      setCurrentUser={handleUpdateUser}
+      onLogout={handleLogout}
+    >
+      {renderContent()}
+    </DashboardLayout>
   );
 };
 
