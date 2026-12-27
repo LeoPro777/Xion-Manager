@@ -1449,13 +1449,13 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
                   </div>
 
                   <div>
-                    <label className="block text-slate-400 font-semibold mb-1">Correo</label>
+                    <label className="block text-slate-400 font-semibold mb-1">Correo de cuenta</label>
                     <input
                       type="email"
-                      value={companyEmail}
-                      onChange={(e) => setCompanyEmail(e.target.value)}
-                      placeholder="correo@negocio.com"
-                      className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-[#FF7315] min-h-[44px]"
+                      value={currentUser.email || companyEmail}
+                      readOnly
+                      disabled
+                      className="w-full bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 text-slate-400 cursor-not-allowed select-none min-h-[44px]"
                     />
                   </div>
 

@@ -1685,23 +1685,39 @@ async def complete_onboarding(
         )
         db.add(db_branch)
         await db.flush()
+    else:
+        if p_comp.address:
+            db_branch.address = p_comp.address
+        if p_comp.latitude is not None:
+            db_branch.latitude = p_comp.latitude
+        if p_comp.longitude is not None:
+            db_branch.longitude = p_comp.longitude
+        db_branch.updated_at = datetime.utcnow()
+        db.add(db_branch)
+        await db.flush()
 
     user.branch_id = db_branch.id
     db.add(user)
 
-    # Sincronizar branches_db en memoria
-    if not any(b.get("id") == db_branch.id for b in branches_db):
-        branches_db.append({
-            "id": db_branch.id,
-            "business_id": biz.id,
-            "name": db_branch.name,
-            "code": "SUC-01",
-            "is_main": True,
-            "is_active": True,
-            "phone": db_branch.phone,
-            "address": db_branch.address,
-            "created_at": datetime.utcnow().isoformat()
-        })
+    # Sincronizar branches_db en memoria (incluyendo latitude y longitude reales)
+    existing_mem_branch = next((b for b in branches_db if b.get("id") == db_branch.id), None)
+    branch_mem_payload = {
+        "id": db_branch.id,
+        "business_id": biz.id,
+        "name": db_branch.name,
+        "code": "SUC-01",
+        "is_main": True,
+        "is_active": True,
+        "phone": db_branch.phone,
+        "address": db_branch.address,
+        "latitude": float(db_branch.latitude) if db_branch.latitude is not None else 10.6417,
+        "longitude": float(db_branch.longitude) if db_branch.longitude is not None else -71.6125,
+        "created_at": datetime.utcnow().isoformat()
+    }
+    if existing_mem_branch:
+        existing_mem_branch.update(branch_mem_payload)
+    else:
+        branches_db.append(branch_mem_payload)
 
     # Actualizar sesiones y preferencias con el nuevo business_id
     await db.execute(
@@ -2561,24 +2577,35 @@ async def list_branches(
     verify_system_operational()
     current_user = await get_optional_current_user(authorization, db)
 
-    # Sincronizar sucursales persistidas desde PostgreSQL
+    # Sincronizar sucursales persistidas desde PostgreSQL (siempre reflejar latitude/longitude reales)
     db_res = await db.execute(select(BranchModel))
     for db_b in db_res.scalars().all():
+        synced_obj = {
+            "id": db_b.id,
+            "business_id": db_b.business_id,
+            "name": db_b.name,
+            "address": db_b.address,
+            "latitude": float(db_b.latitude) if db_b.latitude is not None else 10.6417,
+            "longitude": float(db_b.longitude) if db_b.longitude is not None else -71.6125,
+            "phone": db_b.phone or "+58 414-0000000",
+            "manager_user_id": db_b.manager_user_id,
+            "manager_name": "Gerente General",
+            "active_cash_registers_count": 0,
+            "is_active": db_b.is_active,
+            "created_at": db_b.created_at or datetime.utcnow()
+        }
         existing = next((b for b in branches_db if b["id"] == db_b.id), None)
         if not existing:
-            branches_db.append({
-                "id": db_b.id,
-                "business_id": db_b.business_id,
-                "name": db_b.name,
-                "address": db_b.address,
-                "latitude": db_b.latitude or 10.6417,
-                "longitude": db_b.longitude or -71.6125,
-                "phone": db_b.phone or "+58 414-0000000",
-                "manager_user_id": db_b.manager_user_id,
-                "manager_name": "Gerente General",
-                "active_cash_registers_count": 0,
-                "is_active": db_b.is_active,
-                "created_at": db_b.created_at or datetime.utcnow()
+            branches_db.append(synced_obj)
+        else:
+            existing.update({
+                "name": synced_obj["name"],
+                "address": synced_obj["address"],
+                "latitude": synced_obj["latitude"],
+                "longitude": synced_obj["longitude"],
+                "phone": synced_obj["phone"],
+                "manager_user_id": synced_obj["manager_user_id"],
+                "is_active": synced_obj["is_active"],
             })
 
     recalculate_branch_cash_registers()
@@ -2672,24 +2699,48 @@ async def create_branch(
 async def update_branch(
     branch_id: str,
     payload: BranchUpdate,
+    authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    # Actualizar en PostgreSQL
-    db_res = await db.execute(select(BranchModel).where(BranchModel.id == branch_id))
-    db_b = db_res.scalar_one_or_none()
-    if db_b:
-        for k, v in payload.model_dump(exclude_unset=True).items():
-            if hasattr(db_b, k):
-                setattr(db_b, k, v)
-        db_b.updated_at = datetime.utcnow()
-        await db.commit()
+    biz_id, _ = _require_tenant_context(authorization)
+    updates = payload.model_dump(exclude_unset=True)
 
-    for i, b in enumerate(branches_db):
-        if b["id"] == branch_id:
-            branches_db[i].update(payload.model_dump(exclude_unset=True))
-            return branches_db[i]
-    return {"message": "Sucursal no encontrada"}
+    # Actualizar en PostgreSQL (aislado por business_id)
+    db_res = await db.execute(
+        select(BranchModel).where(BranchModel.id == branch_id, BranchModel.business_id == biz_id)
+    )
+    db_b = db_res.scalar_one_or_none()
+    if not db_b:
+        raise HTTPException(status_code=404, detail="Sucursal no encontrada.")
+
+    for k, v in updates.items():
+        if hasattr(db_b, k):
+            setattr(db_b, k, v)
+    db_b.updated_at = datetime.utcnow()
+    await db.commit()
+    await db.refresh(db_b)
+
+    updated_dict = {
+        "id": db_b.id,
+        "business_id": db_b.business_id,
+        "name": db_b.name,
+        "address": db_b.address,
+        "latitude": float(db_b.latitude) if db_b.latitude is not None else 10.6417,
+        "longitude": float(db_b.longitude) if db_b.longitude is not None else -71.6125,
+        "phone": db_b.phone or "+58 414-0000000",
+        "manager_user_id": db_b.manager_user_id,
+        "manager_name": updates.get("manager_name") or "Gerente General",
+        "active_cash_registers_count": 0,
+        "is_active": db_b.is_active,
+        "created_at": db_b.created_at or datetime.utcnow()
+    }
+    mem_idx = next((i for i, b in enumerate(branches_db) if b["id"] == branch_id), None)
+    if mem_idx is not None:
+        branches_db[mem_idx].update(updated_dict)
+        return branches_db[mem_idx]
+    branches_db.append(updated_dict)
+    return updated_dict
 
 @api_router.delete("/branches/{branch_id}")
 async def delete_branch(
