@@ -323,33 +323,34 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
       {/* Main Container */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative bg-slate-950">
         {/* Topbar - Minimalist & Clean */}
-        <header className="h-14 sm:h-16 bg-slate-950/90 backdrop-blur-md border-b border-slate-800/70 px-3 sm:px-6 flex items-center justify-between z-30 shrink-0">
+        <header className="h-14 sm:h-16 bg-[#0B0B0D]/95 backdrop-blur-md border-b border-white/[0.08] px-3 sm:px-6 flex items-center justify-between z-30 shrink-0">
           {/* Left Title & Subtitle */}
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="md:hidden w-7 h-7 shrink-0 rounded-lg bg-gradient-to-tr from-sky-500 to-cyan-400 flex items-center justify-center font-black text-xs text-slate-950">
-              X
+            <div className="md:hidden w-8 h-8 shrink-0 rounded-lg bg-[#FF7315]/15 border border-[#FF7315]/25 flex items-center justify-center p-1.5">
+              <img src="/favicon.svg" alt="TRIAK" className="w-full h-full object-contain select-none" draggable={false} />
             </div>
             <div className="truncate min-w-0">
-              <h1 className="text-sm sm:text-lg font-semibold text-slate-100 tracking-tight truncate leading-tight">
+              <h1 className="text-[15px] sm:text-lg font-semibold text-white tracking-tight truncate leading-tight">
                 {tabTitles[activeTab] || 'Panel Principal'}
               </h1>
-              <p className="text-[11px] text-slate-500 truncate hidden xs:block">
+              <p className="text-[11px] text-slate-500 truncate hidden md:block">
                 {activeTab === 'dashboard' ? `Resumen operativo · ${todayFormatted}` : (currentUser.branch_name || 'Comercial TRIAK C.A.')}
               </p>
             </div>
           </div>
 
           {/* Right Action Icons & Dropdowns */}
-          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
 
             {/* 1. Resumen de Monedas / Tasas Activas (Clic abre Ajustes) */}
             <button
               type="button"
               onClick={() => setActiveTab('settings')}
               title="Configurar monedas y tasas"
-              className="flex items-center gap-1.5 rounded-full bg-[#FF7315]/10 hover:bg-[#FF7315]/20 px-2.5 py-1 sm:px-3 sm:py-1.5 border border-[#FF7315]/30 whitespace-nowrap transition-colors"
+              className="flex items-center gap-1.5 rounded-full bg-[#FF7315]/12 hover:bg-[#FF7315]/20 px-2.5 py-1 sm:px-3 sm:py-1.5 border border-[#FF7315]/30 whitespace-nowrap transition-colors"
             >
-              <span className="font-mono text-[11px] sm:text-xs font-semibold text-[#FF7315]">
+              <Coins className="w-3.5 h-3.5 text-[#FF7315] shrink-0" />
+              <span className="font-mono text-[11px] sm:text-xs font-semibold text-[#FF9248]">
                 {formatRateBadgeSummary(currencyCtx)}
               </span>
             </button>
@@ -357,11 +358,11 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
             {/* 3. Notificaciones Bell */}
             <button
               onClick={() => setShowNotifDrawer(true)}
-              className="relative flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-lg sm:rounded-xl bg-slate-900/80 border border-slate-800 text-slate-300 hover:text-cyan-400 hover:border-slate-700 active:scale-95 transition-all"
+              className="relative flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-lg sm:rounded-xl bg-[#161618] border border-white/10 text-slate-200 hover:text-[#FF7315] hover:border-white/20 active:scale-95 transition-all"
               title="Notificaciones"
             >
-              <Bell className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5 text-slate-200" />
-              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-cyan-400 animate-pulse" />
+              <Bell className="h-4 w-4 sm:h-4.5 sm:w-4.5 text-slate-200" />
+              <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 sm:h-2 sm:w-2 rounded-full bg-[#FF7315]" />
               <span className="sr-only">Notificaciones</span>
             </button>
 
@@ -372,15 +373,15 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
                   setShowUserMenu(!showUserMenu);
                   setShowSettingsMenu(false);
                 }}
-                className="flex items-center gap-2 rounded-lg sm:rounded-xl transition-all hover:bg-slate-900/80 p-0.5 sm:p-1.5 border border-transparent hover:border-slate-800 focus:outline-none focus:ring-2 focus:ring-cyan-500/20"
+                className="flex items-center gap-2 rounded-lg sm:rounded-xl transition-all hover:bg-white/[0.04] p-0 sm:p-1.5 border border-transparent hover:border-white/10 focus:outline-none focus:ring-2 focus:ring-[#FF7315]/20"
                 title="Perfil de usuario"
               >
-                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-gradient-to-tr from-cyan-600 to-indigo-600 flex items-center justify-center font-bold text-xs text-white shadow-md select-none">
+                <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-lg sm:rounded-xl bg-gradient-to-br from-[#FF7315] via-[#E85D2A] to-[#7C3AED] flex items-center justify-center font-bold text-xs text-white shadow-md select-none">
                   {initials}
                 </div>
                 <div className="hidden lg:block text-left pr-1">
                   <p className="text-xs font-bold text-slate-200 leading-tight">{currentUser.full_name}</p>
-                  <p className="text-[10px] text-cyan-400 font-medium leading-tight">{getRoleLabel(currentUser.role)}</p>
+                  <p className="text-[10px] text-[#FF7315] font-medium leading-tight">{getRoleLabel(currentUser.role)}</p>
                 </div>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 hidden sm:block" />
               </button>
@@ -452,10 +453,10 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
                   setShowSettingsMenu(!showSettingsMenu);
                   setShowUserMenu(false);
                 }}
-                className="flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-lg sm:rounded-xl bg-slate-900/80 border border-slate-800 text-slate-300 hover:text-cyan-400 hover:border-slate-700 transition-all focus:outline-none focus:ring-2 focus:ring-cyan-500/20"
+                className="flex h-8 w-8 sm:h-10 sm:w-10 items-center justify-center rounded-lg sm:rounded-xl bg-[#161618] border border-white/10 text-slate-200 hover:text-[#FF7315] hover:border-white/20 transition-all focus:outline-none focus:ring-2 focus:ring-[#FF7315]/20"
                 title="Configuración general"
               >
-                <Settings className="h-3.5 w-3.5 sm:h-4.5 sm:w-4.5 text-slate-200" />
+                <Settings className="h-4 w-4 sm:h-4.5 sm:w-4.5 text-slate-200" />
                 <span className="sr-only">Configuración general</span>
               </button>
 
@@ -762,7 +763,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
         )}
 
         {/* Mobile Bottom Navigation Bar (md:hidden) */}
-        <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-slate-950/95 backdrop-blur-xl border-t border-slate-800/80 px-2 py-1.5 shadow-2xl">
+        <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0B0D]/95 backdrop-blur-xl border-t border-white/[0.08] px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-2xl">
           <div className="grid grid-cols-5 items-center justify-around">
             {/* 1. Panel */}
             <button
@@ -770,16 +771,16 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
                 setActiveTab('dashboard');
                 setShowMobileMoreSheet(false);
               }}
-              className={`flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all relative ${activeTab === 'dashboard'
-                  ? 'text-cyan-400 font-semibold'
-                  : isSuspended ? 'text-slate-500' : 'text-slate-400 hover:text-slate-200'
+              className={`flex flex-col items-center justify-center py-0.5 px-1 rounded-xl transition-colors relative ${activeTab === 'dashboard'
+                  ? 'text-[#FF7315] font-semibold'
+                  : isSuspended ? 'text-slate-600' : 'text-slate-400 hover:text-slate-200'
                 }`}
             >
-              <div className={`p-1 rounded-lg relative ${activeTab === 'dashboard' ? 'bg-cyan-500/15' : ''}`}>
+              <div className="p-1 rounded-lg relative">
                 <LayoutDashboard className="w-5 h-5" />
                 {isSuspended && <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-rose-500" />}
               </div>
-              <span className="text-[10px] tracking-tight mt-0.5 truncate max-w-[56px]">Panel</span>
+              <span className="text-[11px] tracking-tight mt-0.5 truncate max-w-[60px]">Panel</span>
             </button>
 
             {/* 2. Sucursales */}
@@ -788,16 +789,16 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
                 setActiveTab('branches');
                 setShowMobileMoreSheet(false);
               }}
-              className={`flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all relative ${activeTab === 'branches'
-                  ? 'text-cyan-400 font-semibold'
-                  : isSuspended ? 'text-slate-500' : 'text-slate-400 hover:text-slate-200'
+              className={`flex flex-col items-center justify-center py-0.5 px-1 rounded-xl transition-colors relative ${activeTab === 'branches'
+                  ? 'text-[#FF7315] font-semibold'
+                  : isSuspended ? 'text-slate-600' : 'text-slate-400 hover:text-slate-200'
                 }`}
             >
-              <div className={`p-1 rounded-lg relative ${activeTab === 'branches' ? 'bg-cyan-500/15' : ''}`}>
+              <div className="p-1 rounded-lg relative">
                 <Store className="w-5 h-5" />
                 {isSuspended && <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-rose-500" />}
               </div>
-              <span className="text-[10px] tracking-tight mt-0.5 truncate max-w-[56px]">Sucursales</span>
+              <span className="text-[11px] tracking-tight mt-0.5 truncate max-w-[60px]">Sucursales</span>
             </button>
 
             {/* 3. Inventario */}
@@ -806,16 +807,16 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
                 setActiveTab('inventory');
                 setShowMobileMoreSheet(false);
               }}
-              className={`flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all relative ${activeTab === 'inventory'
-                  ? 'text-cyan-400 font-semibold'
-                  : isSuspended ? 'text-slate-500' : 'text-slate-400 hover:text-slate-200'
+              className={`flex flex-col items-center justify-center py-0.5 px-1 rounded-xl transition-colors relative ${activeTab === 'inventory'
+                  ? 'text-[#FF7315] font-semibold'
+                  : isSuspended ? 'text-slate-600' : 'text-slate-400 hover:text-slate-200'
                 }`}
             >
-              <div className={`p-1 rounded-lg relative ${activeTab === 'inventory' ? 'bg-cyan-500/15' : ''}`}>
+              <div className="p-1 rounded-lg relative">
                 <Package className="w-5 h-5" />
                 {isSuspended && <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-rose-500" />}
               </div>
-              <span className="text-[10px] tracking-tight mt-0.5 truncate max-w-[56px]">Inventario</span>
+              <span className="text-[11px] tracking-tight mt-0.5 truncate max-w-[60px]">Inventario</span>
             </button>
 
             {/* 4. Compras */}
@@ -824,38 +825,35 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
                 setActiveTab('purchases');
                 setShowMobileMoreSheet(false);
               }}
-              className={`flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all relative ${activeTab === 'purchases'
-                  ? 'text-cyan-400 font-semibold'
-                  : isSuspended ? 'text-slate-500' : 'text-slate-400 hover:text-slate-200'
+              className={`flex flex-col items-center justify-center py-0.5 px-1 rounded-xl transition-colors relative ${activeTab === 'purchases'
+                  ? 'text-[#FF7315] font-semibold'
+                  : isSuspended ? 'text-slate-600' : 'text-slate-400 hover:text-slate-200'
                 }`}
             >
-              <div className={`p-1 rounded-lg relative ${activeTab === 'purchases' ? 'bg-cyan-500/15' : ''}`}>
+              <div className="p-1 rounded-lg relative">
                 <ShoppingCart className="w-5 h-5" />
                 {isSuspended && <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-rose-500" />}
               </div>
-              <span className="text-[10px] tracking-tight mt-0.5 truncate max-w-[56px]">Compras</span>
+              <span className="text-[11px] tracking-tight mt-0.5 truncate max-w-[60px]">Compras</span>
             </button>
 
             {/* 5. Más Módulos */}
             <button
               onClick={() => setShowMobileMoreSheet(!showMobileMoreSheet)}
-              className={`flex flex-col items-center justify-center py-1 px-1 rounded-xl transition-all relative ${showMobileMoreSheet || !['dashboard', 'branches', 'inventory', 'purchases'].includes(activeTab)
-                  ? 'text-cyan-400 font-semibold'
+              className={`flex flex-col items-center justify-center py-0.5 px-1 rounded-xl transition-colors relative ${showMobileMoreSheet || !['dashboard', 'branches', 'inventory', 'purchases'].includes(activeTab)
+                  ? 'text-[#FF7315] font-semibold'
                   : 'text-slate-400 hover:text-slate-200'
                 }`}
             >
-              <div className={`p-1 rounded-lg relative ${showMobileMoreSheet || !['dashboard', 'branches', 'inventory', 'purchases'].includes(activeTab)
-                  ? 'bg-cyan-500/15'
-                  : ''
-                }`}>
+              <div className="p-1 rounded-lg relative">
                 <Menu className="w-5 h-5" />
                 {isSuspended ? (
-                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-slate-950 animate-pulse" />
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-[#0B0B0D] animate-pulse" />
                 ) : !['dashboard', 'branches', 'inventory', 'purchases'].includes(activeTab) ? (
-                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-cyan-400 ring-2 ring-slate-950" />
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#FF7315] ring-2 ring-[#0B0B0D]" />
                 ) : null}
               </div>
-              <span className="text-[10px] tracking-tight mt-0.5 truncate max-w-[56px]">Más</span>
+              <span className="text-[11px] tracking-tight mt-0.5 truncate max-w-[60px]">Más</span>
             </button>
           </div>
         </nav>
@@ -887,14 +885,16 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
               {/* Grid of Secondary Modules */}
               <div className="grid grid-cols-2 gap-2 text-xs">
                 {[
-                  { id: 'billing', label: 'Mi Cuenta (Renovar)', icon: CreditCard, highlight: isSuspended },
+                  { id: 'sales', label: 'Ventas', icon: ShoppingBag },
+                  { id: 'catalog', label: 'Catálogo Web', icon: Globe },
+                  { id: 'clients', label: 'Clientes', icon: UserCheck },
                   { id: 'payment-methods', label: 'Métodos de Pago', icon: Coins },
                   { id: 'payment-reports', label: 'Reportes de Pago', icon: Receipt },
+                  { id: 'reports', label: 'Reportes', icon: FileSpreadsheet },
                   { id: 'users', label: 'Equipo', icon: Users },
                   { id: 'audit', label: 'Actividad', icon: ShieldCheck },
-                  { id: 'reports', label: 'Reportes', icon: FileSpreadsheet },
+                  { id: 'billing', label: 'Mi Cuenta', icon: CreditCard, highlight: isSuspended },
                   { id: 'settings', label: 'Configuraciones', icon: Settings },
-                  { id: 'preferences', label: 'Preferencias', icon: Palette },
                 ].map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
