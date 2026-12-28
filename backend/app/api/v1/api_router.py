@@ -16,7 +16,7 @@ from app.schemas.schemas import (
     PaymentReportAccepted, PaymentReportCreate, PaymentReportItemSchema,
     PaymentReportVerifySchema, PaymentReportRejectSchema,
     PosPushPayload, PosPushResponse,
-    SystemSettingsUpdate, SystemSettingsResponse,
+    SystemSettingsUpdate, SystemSettingsResponse, BcvRateResponse,
     CashDenominationsSchema, DEFAULT_CASH_DENOMINATIONS, SUPPORTED_CURRENCIES, CURRENCY_SYMBOLS,
     ProductCreate, ProductUpdate, ProductBulkImportRequest,
     normalize_product_type, normalize_tax_type, normalize_unit_measure,
@@ -428,6 +428,7 @@ async def get_exchange_rate(
             "enabled_currencies": en_c,
             "exchange_rates": rates_c,
             "current_exchange_rate_bs": bs_rate,
+            "bs_rate_mode": getattr(setting, "bs_rate_mode", None) or "MANUAL",
             "tax_rate": float(setting.tax_rate),
             "enable_taxes": bool(setting.enable_taxes),
             "auto_sync_pos": bool(setting.auto_sync_pos),
@@ -437,6 +438,37 @@ async def get_exchange_rate(
         }
 
     raise HTTPException(status_code=404, detail="Configuración del negocio no inicializada en base de datos.")
+
+
+@api_router.get("/rates/bcv", response_model=BcvRateResponse)
+async def get_official_bcv_rates(
+    response: Response,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Endpoint centralizado de solo lectura para consultar las tasas oficiales BCV (USD y EUR)
+    almacenadas en base de datos. Consumido por TRIAK Manager y TRIAK POS sin consultar
+    directamente al BCV ni a APIs externas.
+    """
+    from app.services.bcv_service import get_latest_bcv_rate, quantize_rate
+    from decimal import Decimal
+
+    latest = await get_latest_bcv_rate(db)
+    if not latest:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Aún no hay tasas oficiales BCV sincronizadas en la base de datos.",
+        )
+
+    response.headers["Cache-Control"] = "public, max-age=60"
+    return {
+        "usd_rate": quantize_rate(Decimal(str(latest.usd_rate))),
+        "eur_rate": quantize_rate(Decimal(str(latest.eur_rate))),
+        "value_date": latest.value_date,
+        "source": latest.source,
+        "is_fallback_cache": bool(latest.is_fallback_cache),
+        "synced_at": latest.synced_at,
+    }
 
 @api_router.put("/settings/exchange-rate", response_model=SystemSettingsResponse)
 async def update_exchange_rate(
@@ -466,6 +498,11 @@ async def update_exchange_rate(
     existing_base = getattr(setting, "base_currency", "USD") if setting else "USD"
     existing_enabled = getattr(setting, "enabled_currencies", None) if setting else ["VES"]
     existing_rates = dict(getattr(setting, "exchange_rates", None) or {}) if setting else {}
+    resolved_bs_mode = (
+        payload.bs_rate_mode
+        or (getattr(setting, "bs_rate_mode", None) if setting else None)
+        or "MANUAL"
+    ).upper()
 
     incoming_rates = dict(existing_rates)
     if payload.exchange_rates:
@@ -474,8 +511,22 @@ async def update_exchange_rate(
         if payload.exchange_rates is None or "VES" not in payload.exchange_rates:
             incoming_rates["VES"] = float(payload.current_exchange_rate_bs)
 
+    # Si el negocio eligió tasa automática BCV (USD o EUR), aplicar la última tasa oficial persistida en BD
+    bcv_override_bs: Optional[float] = None
+    if resolved_bs_mode in ("BCV_USD", "BCV_EUR"):
+        from app.services.bcv_service import get_latest_bcv_rate
+        latest_bcv = await get_latest_bcv_rate(db)
+        if latest_bcv:
+            bcv_override_bs = float(latest_bcv.usd_rate if resolved_bs_mode == "BCV_USD" else latest_bcv.eur_rate)
+            target_base = (payload.base_currency or existing_base or "USD").upper()
+            if target_base == "USD":
+                incoming_rates["VES"] = bcv_override_bs
+            elif target_base == "VES" and bcv_override_bs > 0:
+                incoming_rates["USD"] = round(1.0 / bcv_override_bs, 6)
+
     effective_bs_input = float(
-        (payload.exchange_rates.get("VES") if payload.exchange_rates and payload.exchange_rates.get("VES") else None)
+        bcv_override_bs
+        or (payload.exchange_rates.get("VES") if payload.exchange_rates and payload.exchange_rates.get("VES") else None)
         or payload.current_exchange_rate_bs
         or incoming_rates.get("VES")
         or (setting.current_exchange_rate_bs if setting else 36.50)
@@ -488,7 +539,7 @@ async def update_exchange_rate(
         incoming_rates,
         effective_bs_input,
     )
-    bs_rate = float(rates_c.get("VES") or payload.current_exchange_rate_bs or 36.50)
+    bs_rate = float(bcv_override_bs or rates_c.get("VES") or payload.current_exchange_rate_bs or 36.50)
     resolved_symbol = payload.currency_symbol or CURRENCY_SYMBOLS.get(base_c, "$")
 
     try:
@@ -505,6 +556,7 @@ async def update_exchange_rate(
                 enabled_currencies=en_c,
                 exchange_rates=rates_c,
                 current_exchange_rate_bs=bs_rate,
+                bs_rate_mode=resolved_bs_mode,
                 tax_rate=payload.tax_rate,
                 enable_taxes=payload.enable_taxes,
                 auto_sync_pos=payload.auto_sync_pos,
@@ -518,6 +570,7 @@ async def update_exchange_rate(
             setting.enabled_currencies = en_c
             setting.exchange_rates = rates_c
             setting.current_exchange_rate_bs = bs_rate
+            setting.bs_rate_mode = resolved_bs_mode
             setting.tax_rate = payload.tax_rate
             setting.enable_taxes = payload.enable_taxes
             setting.auto_sync_pos = payload.auto_sync_pos
@@ -543,6 +596,7 @@ async def update_exchange_rate(
         "enabled_currencies": en_c,
         "exchange_rates": rates_c,
         "current_exchange_rate_bs": bs_rate,
+        "bs_rate_mode": resolved_bs_mode,
         "tax_rate": float(setting.tax_rate),
         "enable_taxes": bool(setting.enable_taxes),
         "auto_sync_pos": bool(setting.auto_sync_pos),

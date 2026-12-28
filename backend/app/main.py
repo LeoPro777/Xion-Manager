@@ -243,9 +243,23 @@ async def on_startup():
                 "ALTER TABLE public.businesses ADD COLUMN IF NOT EXISTS state VARCHAR(80) DEFAULT 'Zulia';",
                 "ALTER TABLE public.businesses ADD COLUMN IF NOT EXISTS municipality VARCHAR(80) DEFAULT 'Maracaibo';",
                 "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS base_currency VARCHAR(10) DEFAULT 'USD';",
+                "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS bs_rate_mode VARCHAR(20) DEFAULT 'MANUAL';",
                 """ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS enabled_currencies JSONB DEFAULT '["VES"]'::jsonb;""",
                 """ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS exchange_rates JSONB;""",
                 """UPDATE public.business_settings SET exchange_rates = jsonb_build_object('USD', 1.0, 'VES', COALESCE(current_exchange_rate_bs, 36.5)::numeric, 'COP', 4200.0) WHERE exchange_rates IS NULL;""",
+                """
+                CREATE TABLE IF NOT EXISTS public.bcv_exchange_rates (
+                    id VARCHAR(36) PRIMARY KEY,
+                    usd_rate NUMERIC(14, 4) NOT NULL,
+                    eur_rate NUMERIC(14, 4) NOT NULL,
+                    value_date VARCHAR(64),
+                    source VARCHAR(40) NOT NULL DEFAULT 'BCV_SCRAPING',
+                    is_fallback_cache BOOLEAN NOT NULL DEFAULT FALSE,
+                    synced_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc'),
+                    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT (NOW() AT TIME ZONE 'utc')
+                );
+                """,
+                "CREATE INDEX IF NOT EXISTS ix_bcv_exchange_rates_synced_at ON public.bcv_exchange_rates (synced_at DESC);",
             ]
             for alter_sql in additive_alters:
                 try:
@@ -501,6 +515,22 @@ async def on_startup():
                 );
                 CREATE INDEX IF NOT EXISTS idx_return_items_ret ON return_items(return_id);
             """))
+    except Exception:
+        pass
+
+    # Iniciar scheduler centralizado de tasas BCV (08:00, 13:00, 17:30 VET / UTC-4)
+    try:
+        from app.services.bcv_service import start_bcv_scheduler
+        start_bcv_scheduler()
+    except Exception as bcv_sched_err:
+        print(f"[STARTUP] BCV scheduler note: {bcv_sched_err}")
+
+
+@app.on_event("shutdown")
+async def on_shutdown():
+    try:
+        from app.services.bcv_service import stop_bcv_scheduler
+        stop_bcv_scheduler()
     except Exception:
         pass
 

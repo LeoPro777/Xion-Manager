@@ -1,9 +1,11 @@
 import re
+from decimal import Decimal
 from pydantic import BaseModel, Field, ConfigDict, field_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime, date
 
 SUPPORTED_CURRENCIES = {"USD", "VES", "COP"}
+ALLOWED_BS_RATE_MODES = {"MANUAL", "BCV_USD", "BCV_EUR"}
 CURRENCY_SYMBOLS: Dict[str, str] = {
     "USD": "$",
     "VES": "Bs.",
@@ -63,11 +65,22 @@ class SystemSettingsUpdate(BaseModel):
     enabled_currencies: Optional[List[str]] = Field(default=None, description="Monedas secundarias habilitadas")
     exchange_rates: Optional[Dict[str, float]] = Field(default=None, description="Tasas respecto a 1 unidad de moneda base")
     current_exchange_rate_bs: Optional[float] = Field(default=None, gt=0, description="Tasa en Bs.")
+    bs_rate_mode: Optional[str] = Field(default=None, description="Modo de tasa en Bs: MANUAL | BCV_USD | BCV_EUR")
     tax_rate: float = Field(16.0, ge=0)
     enable_taxes: bool = True
     auto_sync_pos: bool = True
     currency_symbol: Optional[str] = None
     cash_denominations: Optional[CashDenominationsSchema] = None
+
+    @field_validator("bs_rate_mode")
+    @classmethod
+    def validate_bs_rate_mode(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return None
+        code = v.strip().upper()
+        if code not in ALLOWED_BS_RATE_MODES:
+            raise ValueError(f"Modo de tasa Bs inválido '{v}'. Permitidos: MANUAL, BCV_USD, BCV_EUR.")
+        return code
 
     @field_validator("base_currency")
     @classmethod
@@ -86,6 +99,7 @@ class SystemSettingsResponse(BaseModel):
         default_factory=lambda: {"USD": 1.0, "VES": 36.50, "COP": 4200.0}
     )
     current_exchange_rate_bs: float
+    bs_rate_mode: str = "MANUAL"
     tax_rate: float
     enable_taxes: bool
     auto_sync_pos: bool
@@ -94,6 +108,17 @@ class SystemSettingsResponse(BaseModel):
         default_factory=lambda: dict(DEFAULT_CASH_DENOMINATIONS)
     )
     updated_at: datetime
+
+
+class BcvRateResponse(BaseModel):
+    usd_rate: Decimal
+    eur_rate: Decimal
+    value_date: Optional[str] = None
+    source: str
+    is_fallback_cache: bool = False
+    synced_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
 
 class BranchCreate(BaseModel):
     name: str

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { DollarSign, Save, CheckCircle2, Percent, Monitor } from 'lucide-react';
 import { api } from '../services/api';
-import { CurrencyCode, SystemSettings } from '../types';
+import { BcvRateInfo, BsRateMode, CurrencyCode, SystemSettings } from '../types';
 import { CURRENCIES, ALL_CURRENCY_CODES, syncCurrencyStateFromSettings } from '../utils/currency';
 
 /**
@@ -52,6 +52,8 @@ export const SettingsPage: React.FC = () => {
     VES: '36.50',
     COP: '4200',
   });
+  const [bsRateMode, setBsRateMode] = useState<BsRateMode>('MANUAL');
+  const [bcvRates, setBcvRates] = useState<BcvRateInfo | null>(null);
   const [taxRate, setTaxRate] = useState<string>('16');
   const [enableTaxes, setEnableTaxes] = useState<boolean>(true);
   const [autoSync, setAutoSync] = useState<boolean>(true);
@@ -60,6 +62,7 @@ export const SettingsPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
+    api.getBcvRates().then(setBcvRates).catch(() => {});
     api
       .getExchangeRate()
       .then((cfg) => {
@@ -74,6 +77,7 @@ export const SettingsPage: React.FC = () => {
 
         setBaseCurrency(base);
         setEnabledCurrencies(enabled);
+        setBsRateMode((cfg.bs_rate_mode as BsRateMode) || 'MANUAL');
         setRateInputs({
           USD: storedRateToDisplayInput(base, 'USD', Number(rawRates.USD || 1)),
           VES: storedRateToDisplayInput(base, 'VES', Number(rawRates.VES || cfg.current_exchange_rate_bs || 36.5)),
@@ -87,6 +91,15 @@ export const SettingsPage: React.FC = () => {
         setErrorMsg('No se pudieron cargar los ajustes.');
       });
   }, []);
+
+  const handleSelectBsRateMode = (nextMode: BsRateMode, targetCode: CurrencyCode) => {
+    setBsRateMode(nextMode);
+    if (nextMode === 'BCV_USD' && bcvRates?.usd_rate) {
+      setRateInputs((prev) => ({ ...prev, [targetCode]: bcvRates.usd_rate.toFixed(4) }));
+    } else if (nextMode === 'BCV_EUR' && bcvRates?.eur_rate) {
+      setRateInputs((prev) => ({ ...prev, [targetCode]: bcvRates.eur_rate.toFixed(4) }));
+    }
+  };
 
   const handleSelectBaseCurrency = (nextBase: CurrencyCode) => {
     if (nextBase === baseCurrency) return;
@@ -130,6 +143,7 @@ export const SettingsPage: React.FC = () => {
         enabled_currencies: enabledCurrencies,
         exchange_rates: computedRates,
         current_exchange_rate_bs: computedRates.VES || 36.5,
+        bs_rate_mode: bsRateMode,
         currency_symbol: CURRENCIES[baseCurrency].symbol,
         tax_rate: parseFloat(taxRate) || 0,
         enable_taxes: enableTaxes,
@@ -259,23 +273,78 @@ export const SettingsPage: React.FC = () => {
                   </div>
 
                   {isEnabled && (
-                    <div className="mt-3 pt-3 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                      <span className="text-xs text-slate-300 font-medium">{label}</span>
-                      <div className="relative sm:w-52">
-                        <input
-                          type="number"
-                          step="any"
-                          min="0.0001"
-                          required
-                          value={rateInputs[code]}
-                          onChange={(e) =>
-                            setRateInputs((prev) => ({ ...prev, [code]: e.target.value }))
-                          }
-                          className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-3 pr-14 py-2 text-sm font-mono font-bold text-slate-100 focus:outline-none focus:border-[#FF7315]"
-                        />
-                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
-                          {unit}
-                        </span>
+                    <div className="mt-3 pt-3 border-t border-slate-800 space-y-3">
+                      {((baseCurrency === 'USD' && code === 'VES') || (baseCurrency === 'VES' && code === 'USD')) && (
+                        <div className="space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs text-slate-400 font-medium">Origen de la tasa</span>
+                            <div className="inline-flex items-center bg-slate-900 border border-slate-800 rounded-lg p-0.5 text-[11px]">
+                              {(
+                                [
+                                  { id: 'MANUAL', label: 'Manual' },
+                                  { id: 'BCV_USD', label: 'BCV Dólar' },
+                                  { id: 'BCV_EUR', label: 'BCV Euro' },
+                                ] as Array<{ id: BsRateMode; label: string }>
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => handleSelectBsRateMode(opt.id, code)}
+                                  className={`px-2.5 py-1 rounded-md font-semibold transition-colors ${
+                                    bsRateMode === opt.id
+                                      ? 'bg-[#FF7315] text-white'
+                                      : 'text-slate-400 hover:text-slate-200'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+
+                          {bsRateMode !== 'MANUAL' && (
+                            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-[#FF7315]/10 border border-[#FF7315]/25 text-[11px] text-slate-300">
+                              <span>
+                                Actualización automática ({bsRateMode === 'BCV_USD' ? 'BCV Dólar' : 'BCV Euro'})
+                              </span>
+                              {bcvRates ? (
+                                <span className="font-mono text-[#FF9248] font-semibold">
+                                  {(bsRateMode === 'BCV_USD' ? bcvRates.usd_rate : bcvRates.eur_rate).toLocaleString('es-VE', {
+                                    minimumFractionDigits: 4,
+                                    maximumFractionDigits: 4,
+                                  })}{' '}
+                                  Bs{bcvRates.value_date ? ` · ${bcvRates.value_date}` : ''}
+                                </span>
+                              ) : (
+                                <span className="text-slate-400">Esperando tasa BCV</span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <span className="text-xs text-slate-300 font-medium">{label}</span>
+                        <div className="relative sm:w-52">
+                          <input
+                            type="number"
+                            step="any"
+                            min="0.0001"
+                            required
+                            disabled={
+                              ((baseCurrency === 'USD' && code === 'VES') || (baseCurrency === 'VES' && code === 'USD')) &&
+                              bsRateMode !== 'MANUAL'
+                            }
+                            value={rateInputs[code]}
+                            onChange={(e) =>
+                              setRateInputs((prev) => ({ ...prev, [code]: e.target.value }))
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-3 pr-14 py-2 text-sm font-mono font-bold text-slate-100 focus:outline-none focus:border-[#FF7315] disabled:opacity-60 disabled:cursor-not-allowed"
+                          />
+                          <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                            {unit}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   )}

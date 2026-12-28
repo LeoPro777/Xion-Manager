@@ -6,6 +6,16 @@ export type BillingCycle = 'MONTHLY' | 'SEMIANNUAL' | 'ANNUAL';
 export type TrafficLightStatus = 'ACTIVE' | 'EXPIRING_SOON' | 'GRACE_PERIOD' | 'SUSPENDED';
 
 export type CurrencyCode = 'USD' | 'VES' | 'COP';
+export type BsRateMode = 'MANUAL' | 'BCV_USD' | 'BCV_EUR';
+
+export interface BcvRateInfo {
+  usd_rate: number;
+  eur_rate: number;
+  value_date?: string | null;
+  source: string;
+  is_fallback_cache: boolean;
+  synced_at: string;
+}
 
 export interface SystemSettings {
   id: string;
@@ -14,6 +24,7 @@ export interface SystemSettings {
   enabled_currencies?: CurrencyCode[];
   exchange_rates?: Record<string, number>;
   current_exchange_rate_bs: number;
+  bs_rate_mode?: BsRateMode;
   tax_rate: number;
   enable_taxes: boolean;
   auto_sync_pos: boolean;

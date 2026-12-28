@@ -382,6 +382,7 @@ export const api = {
       enabled_currencies: Array.isArray(data.enabled_currencies) ? data.enabled_currencies : ['VES'],
       exchange_rates: data.exchange_rates || { USD: 1, VES: Number(data.current_exchange_rate_bs || 36.5), COP: 4200 },
       current_exchange_rate_bs: Number(data.current_exchange_rate_bs),
+      bs_rate_mode: data.bs_rate_mode || 'MANUAL',
       tax_rate: Number(data.tax_rate ?? 16.0),
       enable_taxes: Boolean(data.enable_taxes),
       auto_sync_pos: Boolean(data.auto_sync_pos),
@@ -406,6 +407,7 @@ export const api = {
       enabled_currencies: rateData.enabled_currencies,
       exchange_rates: rateData.exchange_rates,
       current_exchange_rate_bs: rateVal,
+      ...(rateData.bs_rate_mode ? { bs_rate_mode: rateData.bs_rate_mode } : {}),
       tax_rate: Number(rateData.tax_rate ?? 16.0),
       enable_taxes: rateData.enable_taxes ?? true,
       auto_sync_pos: rateData.auto_sync_pos ?? true,
@@ -430,6 +432,7 @@ export const api = {
       enabled_currencies: Array.isArray(data.enabled_currencies) ? data.enabled_currencies : (rateData.enabled_currencies || ['VES']),
       exchange_rates: data.exchange_rates || rateData.exchange_rates || { USD: 1, VES: Number(data.current_exchange_rate_bs), COP: 4200 },
       current_exchange_rate_bs: Number(data.current_exchange_rate_bs),
+      bs_rate_mode: data.bs_rate_mode || rateData.bs_rate_mode || 'MANUAL',
       tax_rate: Number(data.tax_rate ?? payload.tax_rate),
       enable_taxes: Boolean(data.enable_taxes),
       auto_sync_pos: Boolean(data.auto_sync_pos),
@@ -442,6 +445,31 @@ export const api = {
       window.dispatchEvent(new CustomEvent('xion:settings-updated', { detail: updated }));
     }
     return updated;
+  },
+
+  async getBcvRates(): Promise<{
+    usd_rate: number;
+    eur_rate: number;
+    value_date?: string | null;
+    source: string;
+    is_fallback_cache: boolean;
+    synced_at: string;
+  } | null> {
+    try {
+      const res = await fetch('/api/v1/rates/bcv');
+      if (!res.ok) return null;
+      const data = await res.json();
+      return {
+        usd_rate: Number(data.usd_rate),
+        eur_rate: Number(data.eur_rate),
+        value_date: data.value_date || null,
+        source: data.source || 'BCV_SCRAPING',
+        is_fallback_cache: Boolean(data.is_fallback_cache),
+        synced_at: data.synced_at || new Date().toISOString(),
+      };
+    } catch {
+      return null;
+    }
   },
 
   async getCashDenominations(): Promise<{ USD: number[]; VES: number[]; COP: number[] }> {

@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, date
+from decimal import Decimal
 from typing import Optional, List
 from sqlalchemy import String, Text, Numeric, Integer, Float, Boolean, ForeignKey, Date, DateTime, JSON
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -46,6 +47,7 @@ class SystemSettings(Base):
         default=None
     )
     current_exchange_rate_bs: Mapped[float] = mapped_column(Numeric(12, 4), default=36.50)
+    bs_rate_mode: Mapped[str] = mapped_column(String(20), default="MANUAL")
     tax_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=16.00)
     enable_taxes: Mapped[bool] = mapped_column(Boolean, default=True)
     auto_sync_pos: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -686,6 +688,23 @@ class HeldSale(Base):
     claimed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
+class BcvExchangeRate(Base):
+    """
+    Registro centralizado de tasas oficiales del Banco Central de Venezuela (BCV)
+    para USD y EUR con precisión decimal exacta (4 decimales), Fecha Valor y trazabilidad de fuente.
+    """
+    __tablename__ = "bcv_exchange_rates"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    usd_rate: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    eur_rate: Mapped[Decimal] = mapped_column(Numeric(14, 4), nullable=False)
+    value_date: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    source: Mapped[str] = mapped_column(String(40), nullable=False, default="BCV_SCRAPING")
+    is_fallback_cache: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    synced_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 
