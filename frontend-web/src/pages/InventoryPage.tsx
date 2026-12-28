@@ -31,8 +31,10 @@ import {
 import * as XLSX from 'xlsx';
 import { api, resolveImageUrl } from '../services/api';
 import { ProductInventory, Branch, ComboItem, CategoryItem, StockAdjustmentDTO, InventoryTransaction } from '../types';
+import { useCurrency } from '../utils/currency';
 
 export const InventoryPage: React.FC = () => {
+  const { baseCurrency, enabledCurrencies, baseMeta, formatBase, formatSecondaries, convertTo } = useCurrency();
   const [items, setItems] = useState<ProductInventory[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [categories, setCategories] = useState<CategoryItem[]>([]);
@@ -400,36 +402,43 @@ export const InventoryPage: React.FC = () => {
     setNewCatDesc('');
   };
 
-  // Excel Export (Plantilla Oficial 14 Campos TRIAK POS)
+  // Excel Export (Plantilla Oficial 14 Campos TRIAK POS + columnas secundarias activas)
   const handleExportExcel = () => {
+    const secondaryCols = enabledCurrencies.filter((c) => c !== baseCurrency);
     const headers = [
       'SKU', 'CodigoBarras', 'Nombre', 'Descripcion', 'Categoria',
       'Costo_USD', 'PrecioVenta_USD', 'PrecioMayorista_USD', 'UnidadesPaquete',
-      'StockInicial', 'AlertaStock', 'TipoProducto', 'RegimenFiscal', 'UnidadMedida'
+      'StockInicial', 'AlertaStock', 'TipoProducto', 'RegimenFiscal', 'UnidadMedida',
+      ...secondaryCols.map((c) => `Precio_${c}`)
     ];
+    const lastColIdx = headers.length - 1;
     const aoa: any[][] = [
-      ['TRIAK POS — PLANTILLA OFICIAL DE CARGA MASIVA DE INVENTARIO'],
-      ['Completa tus productos a partir de la fila 4. Al subir este archivo se abrirá el módulo de precarga para revisar y editar antes de guardar.'],
+      [`TRIAK POS — INVENTARIO EXPORTADO (Moneda base: ${baseCurrency})`],
+      ['Las primeras 14 columnas mantienen el formato oficial para volver a cargar el archivo.'],
       headers,
-      ...items.map(p => [
-        p.sku || '',
-        p.barcode || '',
-        p.name || '',
-        p.description || '',
-        p.category || 'General',
-        Number(p.cost_price || 0),
-        Number(p.sale_price || 0),
-        Number(p.wholesale_price || 0),
-        Number(p.package_quantity || 1),
-        Number(p.current_stock || 0),
-        Number(p.min_stock_alert || 0),
-        p.product_type === 'service' ? 'Servicio' : 'Fisico',
-        p.tax_type === 'vat' ? 'IVA' : p.tax_type === 'islr' ? 'ISLR' : 'Exento',
-        (p.unit_measure || 'UND').toUpperCase()
-      ])
+      ...items.map(p => {
+        const sale = Number(p.sale_price || 0);
+        return [
+          p.sku || '',
+          p.barcode || '',
+          p.name || '',
+          p.description || '',
+          p.category || 'General',
+          Number(p.cost_price || 0),
+          sale,
+          Number(p.wholesale_price || 0),
+          Number(p.package_quantity || 1),
+          Number(p.current_stock || 0),
+          Number(p.min_stock_alert || 0),
+          p.product_type === 'service' ? 'Servicio' : 'Fisico',
+          p.tax_type === 'vat' ? 'IVA' : p.tax_type === 'islr' ? 'ISLR' : 'Exento',
+          (p.unit_measure || 'UND').toUpperCase(),
+          ...secondaryCols.map((c) => (c === 'COP' ? Math.round(convertTo(sale, c)) : Number(convertTo(sale, c).toFixed(2))))
+        ];
+      })
     ];
     const ws = XLSX.utils.aoa_to_sheet(aoa);
-    ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 13 } }, { s: { r: 1, c: 0 }, e: { r: 1, c: 13 } }];
+    ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: lastColIdx } }, { s: { r: 1, c: 0 }, e: { r: 1, c: lastColIdx } }];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Plantilla_Inventario');
     XLSX.writeFile(wb, `Inventario_TRIAK_${new Date().toISOString().split('T')[0]}.xlsx`);
@@ -733,8 +742,13 @@ export const InventoryPage: React.FC = () => {
           <div className="min-w-0">
             <div className="text-[10px] sm:text-[11px] text-slate-400 font-medium truncate">Valorización</div>
             <div className="text-base sm:text-xl font-bold text-emerald-400 font-mono truncate">
-              ${totalInventoryValueUSD.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              {formatBase(totalInventoryValueUSD)}
             </div>
+            {formatSecondaries(totalInventoryValueUSD) && (
+              <div className="text-[10px] text-slate-500 font-mono truncate">
+                ≈ {formatSecondaries(totalInventoryValueUSD)}
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -889,10 +903,12 @@ export const InventoryPage: React.FC = () => {
                         {item.category || 'General'}
                       </span>
                     </td>
-                    <td className="p-3.5 text-xs text-slate-400 font-mono">${item.cost_price.toFixed(2)}</td>
+                    <td className="p-3.5 text-xs text-slate-400 font-mono">{formatBase(item.cost_price)}</td>
                     <td className="p-3.5 font-semibold text-slate-100">
-                      <div className="font-mono">${item.sale_price.toFixed(2)}</div>
-                      <div className="text-[10px] text-slate-400 font-mono">{(item.sale_price * exchangeRate).toFixed(2)} Bs.</div>
+                      <div className="font-mono">{formatBase(item.sale_price)}</div>
+                      {formatSecondaries(item.sale_price) && (
+                        <div className="text-[10px] text-slate-400 font-mono">{formatSecondaries(item.sale_price)}</div>
+                      )}
                     </td>
                     <td className="p-3.5 text-xs font-semibold text-cyan-400">
                       {margin}%
@@ -1008,12 +1024,15 @@ export const InventoryPage: React.FC = () => {
 
                   <div className="grid grid-cols-2 gap-2 text-xs mb-3 p-2 rounded-xl bg-slate-900/60 border border-slate-800">
                     <div>
-                      <span className="text-[10px] text-slate-500">Costo USD:</span>
-                      <div className="font-mono text-slate-300 font-semibold">${item.cost_price.toFixed(2)}</div>
+                      <span className="text-[10px] text-slate-500">Costo ({baseMeta.short}):</span>
+                      <div className="font-mono text-slate-300 font-semibold">{formatBase(item.cost_price)}</div>
                     </div>
                     <div>
                       <span className="text-[10px] text-slate-500">Precio Detal:</span>
-                      <div className="font-mono text-emerald-400 font-bold">${item.sale_price.toFixed(2)}</div>
+                      <div className="font-mono text-emerald-400 font-bold">{formatBase(item.sale_price)}</div>
+                      {formatSecondaries(item.sale_price) && (
+                        <div className="font-mono text-[10px] text-slate-400 truncate">{formatSecondaries(item.sale_price)}</div>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1168,15 +1187,15 @@ export const InventoryPage: React.FC = () => {
               {/* Precios y Costos */}
               <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 space-y-3">
                 <div className="font-bold text-slate-200 text-xs flex items-center justify-between">
-                  <span>Precios, Costo y Margen</span>
-                  <span className="text-cyan-400 font-mono">Margen: {marginPct}% | Ganancia: ${grossProfit}</span>
+                  <span>Precios, Costo y Margen ({baseMeta.name})</span>
+                  <span className="text-cyan-400 font-mono">Margen: {marginPct}% | Ganancia: {formatBase(Number(grossProfit))}</span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
-                    <label className="block text-slate-400 mb-1">Costo ($ USD) *</label>
+                    <label className="block text-slate-400 mb-1">Costo ({baseMeta.short}) *</label>
                     <input 
                       type="number" 
-                      step="0.01" 
+                      step={baseCurrency === 'COP' ? '1' : '0.01'} 
                       required 
                       value={formCostPrice} 
                       onChange={e => setFormCostPrice(e.target.value)}
@@ -1184,21 +1203,26 @@ export const InventoryPage: React.FC = () => {
                     />
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">Precio Detal ($ USD) *</label>
+                    <label className="block text-slate-400 mb-1">Precio Detal ({baseMeta.short}) *</label>
                     <input 
                       type="number" 
-                      step="0.01" 
+                      step={baseCurrency === 'COP' ? '1' : '0.01'} 
                       required 
                       value={formSalePrice} 
                       onChange={e => setFormSalePrice(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-emerald-400 font-mono font-bold"
                     />
+                    {parsedPrice > 0 && formatSecondaries(parsedPrice) && (
+                      <span className="block text-[10px] text-slate-500 font-mono mt-1">
+                        ≈ {formatSecondaries(parsedPrice)}
+                      </span>
+                    )}
                   </div>
                   <div>
-                    <label className="block text-slate-400 mb-1">Precio Mayor ($ USD)</label>
+                    <label className="block text-slate-400 mb-1">Precio Mayor ({baseMeta.short})</label>
                     <input 
                       type="number" 
-                      step="0.01" 
+                      step={baseCurrency === 'COP' ? '1' : '0.01'} 
                       value={formWholesalePrice} 
                       onChange={e => setFormWholesalePrice(e.target.value)}
                       className="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-slate-100 font-mono"

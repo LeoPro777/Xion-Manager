@@ -17,6 +17,9 @@ class Business(Base):
     tax_id: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
     phone: Mapped[str] = mapped_column(String(30), nullable=False)
     email: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
+    country: Mapped[str] = mapped_column(String(60), default="Venezuela")
+    state: Mapped[str] = mapped_column(String(80), default="Zulia")
+    municipality: Mapped[str] = mapped_column(String(80), default="Maracaibo")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     status: Mapped[str] = mapped_column(String(30), default="active")
     license_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -31,6 +34,17 @@ class SystemSettings(Base):
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
     business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
+    base_currency: Mapped[str] = mapped_column(String(10), default="USD")
+    enabled_currencies: Mapped[Optional[list]] = mapped_column(
+        JSON,
+        nullable=True,
+        default=lambda: ["VES"]
+    )
+    exchange_rates: Mapped[Optional[dict]] = mapped_column(
+        JSON,
+        nullable=True,
+        default=None
+    )
     current_exchange_rate_bs: Mapped[float] = mapped_column(Numeric(12, 4), default=36.50)
     tax_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=16.00)
     enable_taxes: Mapped[bool] = mapped_column(Boolean, default=True)
@@ -39,7 +53,11 @@ class SystemSettings(Base):
     cash_denominations: Mapped[Optional[dict]] = mapped_column(
         JSON,
         nullable=True,
-        default=lambda: {"USD": [1, 2, 5, 10, 20, 50, 100], "VES": [5, 10, 20, 50, 100, 200, 500]}
+        default=lambda: {
+            "USD": [1, 2, 5, 10, 20, 50, 100],
+            "VES": [5, 10, 20, 50, 100, 200, 500],
+            "COP": [2000, 5000, 10000, 20000, 50000, 100000],
+        }
     )
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

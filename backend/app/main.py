@@ -238,6 +238,14 @@ async def on_startup():
                 );
                 """,
                 "CREATE INDEX IF NOT EXISTS ix_held_sales_biz_branch_status ON public.held_sales (business_id, branch_id, status);",
+                # Multimoneda (USD / VES / COP) y Ubicación Geográfica (País / Estado / Municipio)
+                "ALTER TABLE public.businesses ADD COLUMN IF NOT EXISTS country VARCHAR(60) DEFAULT 'Venezuela';",
+                "ALTER TABLE public.businesses ADD COLUMN IF NOT EXISTS state VARCHAR(80) DEFAULT 'Zulia';",
+                "ALTER TABLE public.businesses ADD COLUMN IF NOT EXISTS municipality VARCHAR(80) DEFAULT 'Maracaibo';",
+                "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS base_currency VARCHAR(10) DEFAULT 'USD';",
+                """ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS enabled_currencies JSONB DEFAULT '["VES"]'::jsonb;""",
+                """ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS exchange_rates JSONB;""",
+                """UPDATE public.business_settings SET exchange_rates = jsonb_build_object('USD', 1.0, 'VES', COALESCE(current_exchange_rate_bs, 36.5)::numeric, 'COP', 4200.0) WHERE exchange_rates IS NULL;""",
             ]
             for alter_sql in additive_alters:
                 try:

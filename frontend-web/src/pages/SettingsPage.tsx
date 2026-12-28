@@ -1,222 +1,346 @@
 import React, { useState, useEffect } from 'react';
-import { Settings, DollarSign, RefreshCw, Save, CheckCircle2, Shield, Percent, Radio, Monitor, Zap } from 'lucide-react';
+import { DollarSign, Save, CheckCircle2, Percent, Monitor } from 'lucide-react';
 import { api } from '../services/api';
-import { SystemSettings } from '../types';
+import { CurrencyCode, SystemSettings } from '../types';
+import { CURRENCIES, ALL_CURRENCY_CODES, syncCurrencyStateFromSettings } from '../utils/currency';
+
+/**
+ * Para que el comerciante jamás tenga que escribir decimales diminutos (ej. 0.000238),
+ * mostramos siempre la relación natural entre el par de monedas:
+ * - Si base='COP' y otra='USD': el usuario escribe cuántos COP vale 1 $ (ej. 4200) -> rate = 1 / 4200.
+ * - Si base='COP' y otra='VES': el usuario escribe cuántos COP vale 1 Bs (ej. 80) -> rate = 1 / 80.
+ * - Si base='VES' y otra='USD': el usuario escribe cuántos Bs vale 1 $ (ej. 52) -> rate = 1 / 52.
+ * - En los demás casos (ej. base='USD' -> VES o COP; base='VES' -> COP): multiplicador directo -> rate = input.
+ */
+function isInversePair(base: CurrencyCode, target: CurrencyCode): boolean {
+  if (base === 'COP' && (target === 'USD' || target === 'VES')) return true;
+  if (base === 'VES' && target === 'USD') return true;
+  return false;
+}
+
+function getNaturalInputLabel(base: CurrencyCode, target: CurrencyCode): string {
+  if (isInversePair(base, target)) {
+    return `1 ${CURRENCIES[target].short} equivale a`;
+  }
+  return `1 ${CURRENCIES[base].short} equivale a`;
+}
+
+function getNaturalInputUnit(base: CurrencyCode, target: CurrencyCode): string {
+  return isInversePair(base, target) ? CURRENCIES[base].short : CURRENCIES[target].short;
+}
+
+function storedRateToDisplayInput(base: CurrencyCode, target: CurrencyCode, storedRate: number): string {
+  if (!storedRate || storedRate <= 0) return '';
+  const val = isInversePair(base, target) ? 1 / storedRate : storedRate;
+  return target === 'COP' || (base === 'COP' && isInversePair(base, target))
+    ? String(Math.round(val * 100) / 100)
+    : String(Math.round(val * 10000) / 10000);
+}
+
+function displayInputToStoredRate(base: CurrencyCode, target: CurrencyCode, inputStr: string): number {
+  const num = parseFloat(inputStr);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  return isInversePair(base, target) ? 1 / num : num;
+}
 
 export const SettingsPage: React.FC = () => {
   const [settings, setSettings] = useState<SystemSettings | null>(null);
-  const [exchangeRate, setExchangeRate] = useState<string>('');
-  const [taxRate, setTaxRate] = useState<string>('16.0');
+  const [baseCurrency, setBaseCurrency] = useState<CurrencyCode>('USD');
+  const [enabledCurrencies, setEnabledCurrencies] = useState<CurrencyCode[]>(['VES']);
+  const [rateInputs, setRateInputs] = useState<Record<CurrencyCode, string>>({
+    USD: '1',
+    VES: '36.50',
+    COP: '4200',
+  });
+  const [taxRate, setTaxRate] = useState<string>('16');
   const [enableTaxes, setEnableTaxes] = useState<boolean>(true);
   const [autoSync, setAutoSync] = useState<boolean>(true);
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
-    api.getExchangeRate().then((cfg) => {
-      setSettings(cfg);
-      setExchangeRate(cfg.current_exchange_rate_bs.toString());
-      setTaxRate(cfg.tax_rate.toString());
-      setEnableTaxes(cfg.enable_taxes);
-      setAutoSync(cfg.auto_sync_pos);
-    }).catch((err) => {
-      console.error('Error cargando tasa cambiaria:', err);
-    });
+    api
+      .getExchangeRate()
+      .then((cfg) => {
+        setSettings(cfg);
+        const base: CurrencyCode = (cfg.base_currency as CurrencyCode) || 'USD';
+        const enabled: CurrencyCode[] = Array.isArray(cfg.enabled_currencies)
+          ? (cfg.enabled_currencies.filter((c) => c !== base) as CurrencyCode[])
+          : base === 'VES'
+          ? ['USD']
+          : ['VES'];
+        const rawRates = cfg.exchange_rates || { USD: 1, VES: cfg.current_exchange_rate_bs || 36.5, COP: 4200 };
+
+        setBaseCurrency(base);
+        setEnabledCurrencies(enabled);
+        setRateInputs({
+          USD: storedRateToDisplayInput(base, 'USD', Number(rawRates.USD || 1)),
+          VES: storedRateToDisplayInput(base, 'VES', Number(rawRates.VES || cfg.current_exchange_rate_bs || 36.5)),
+          COP: storedRateToDisplayInput(base, 'COP', Number(rawRates.COP || 4200)),
+        });
+        setTaxRate(String(cfg.tax_rate ?? 16));
+        setEnableTaxes(Boolean(cfg.enable_taxes));
+        setAutoSync(Boolean(cfg.auto_sync_pos));
+      })
+      .catch(() => {
+        setErrorMsg('No se pudieron cargar los ajustes.');
+      });
   }, []);
+
+  const handleSelectBaseCurrency = (nextBase: CurrencyCode) => {
+    if (nextBase === baseCurrency) return;
+    setBaseCurrency(nextBase);
+    setEnabledCurrencies((prev) => prev.filter((c) => c !== nextBase));
+    // Prellenar valores naturales amigables al cambiar moneda principal
+    setRateInputs((prev) => ({
+      USD: prev.USD && Number(prev.USD) > 1 ? prev.USD : nextBase === 'COP' ? '4200' : '52',
+      VES: prev.VES && Number(prev.VES) > 0 ? prev.VES : nextBase === 'COP' ? '80' : '52',
+      COP: prev.COP && Number(prev.COP) > 0 ? prev.COP : nextBase === 'VES' ? '80' : '4200',
+    }));
+  };
+
+  const toggleSecondaryCurrency = (code: CurrencyCode) => {
+    if (code === baseCurrency) return;
+    setEnabledCurrencies((prev) =>
+      prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+    );
+  };
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    const parsedRate = parseFloat(exchangeRate);
-    if (!Number.isFinite(parsedRate) || parsedRate <= 0) {
-      alert('Ingresa una tasa cambiaria válida mayor a 0.');
-      return;
+    setErrorMsg('');
+    setSuccessMsg('');
+
+    const computedRates: Record<string, number> = { [baseCurrency]: 1 };
+    for (const code of ALL_CURRENCY_CODES) {
+      if (code === baseCurrency) continue;
+      const stored = displayInputToStoredRate(baseCurrency, code, rateInputs[code]);
+      if (enabledCurrencies.includes(code) && (!stored || stored <= 0)) {
+        setErrorMsg(`Ingresa una tasa válida mayor a 0 para ${CURRENCIES[code].name}.`);
+        return;
+      }
+      computedRates[code] = stored > 0 ? stored : code === 'COP' ? 4200 : 36.5;
     }
+
     setSaving(true);
     try {
       const updated = await api.updateExchangeRate({
-        current_exchange_rate_bs: parsedRate,
+        base_currency: baseCurrency,
+        enabled_currencies: enabledCurrencies,
+        exchange_rates: computedRates,
+        current_exchange_rate_bs: computedRates.VES || 36.5,
+        currency_symbol: CURRENCIES[baseCurrency].symbol,
         tax_rate: parseFloat(taxRate) || 0,
         enable_taxes: enableTaxes,
-        auto_sync_pos: autoSync
+        auto_sync_pos: autoSync,
       });
       setSettings(updated);
-      setExchangeRate(updated.current_exchange_rate_bs.toString());
-      setSuccessMsg('¡Tasa cambiaria y ajustes actualizados exitosamente! La nueva tasa ha sido transmitida en tiempo real a las terminales TRIAK POS.');
-      setTimeout(() => setSuccessMsg(''), 5000);
+      syncCurrencyStateFromSettings(updated);
+      setSuccessMsg('Ajustes guardados y enviados a tus cajas.');
+      setTimeout(() => setSuccessMsg(''), 3500);
     } catch (err: any) {
-      alert(err?.message || 'Error al guardar la tasa cambiaria en el servidor.');
+      setErrorMsg(err?.message || 'No se pudieron guardar los cambios.');
     } finally {
       setSaving(false);
     }
   };
 
-  if (!settings) return <div className="text-center py-12 text-slate-400">Cargando configuraciones...</div>;
+  if (!settings && !errorMsg) {
+    return <div className="text-center py-12 text-xs text-slate-400">Cargando ajustes...</div>;
+  }
+
+  const secondaryOptions = ALL_CURRENCY_CODES.filter((c) => c !== baseCurrency);
 
   return (
-    <div className="space-y-4 sm:space-y-6">
-      {/* Top Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-4 glass-panel p-3.5 sm:p-4 rounded-xl sm:rounded-2xl">
-        <div>
-          <h3 className="text-sm sm:text-base font-bold text-slate-100 flex items-center gap-2">
-            <Settings className="w-4 h-4 sm:w-5 sm:h-5 text-cyan-400 shrink-0" />
-            <span>Configuraciones</span>
-          </h3>
-          <p className="text-[11px] sm:text-xs text-slate-400 hidden xs:block">
-            Establece la Tasa Oficial (Bs./USD) y parámetros fiscales sincronizados con TRIAK POS
-          </p>
-        </div>
-
-        <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-400 text-xs font-semibold">
-          <Zap className="w-3.5 h-3.5 fill-cyan-400" />
-          <span>Sync POS: Activo</span>
-        </div>
+    <div className="max-w-3xl space-y-5">
+      <div>
+        <h2 className="text-lg sm:text-xl font-bold text-slate-100 tracking-tight">Monedas e Impuestos</h2>
+        <p className="text-xs text-slate-400 mt-0.5">
+          Elige tu moneda principal y las tasas de las otras monedas que recibes.
+        </p>
       </div>
 
+      {errorMsg && (
+        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+          {errorMsg}
+        </div>
+      )}
+
       {successMsg && (
-        <div className="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-semibold flex items-center gap-2">
+        <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-medium flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           <span>{successMsg}</span>
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Main Form Panel */}
-        <form onSubmit={handleSaveSettings} className="lg:col-span-8 space-y-6">
-          {/* Exchange Rate Card */}
-          <div className="glass-panel p-6 rounded-2xl border border-slate-800 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-800/80 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2.5 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
-                  <DollarSign className="w-5 h-5" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-slate-100">Tasa Cambiaria Oficial (Bs. / USD)</h4>
-                  <p className="text-xs text-slate-400">Monto en Bolívares equivalente a 1.00 Dólar estadounidense</p>
-                </div>
-              </div>
-              <span className="text-[11px] font-mono text-slate-500">Última mod: {new Date(settings.updated_at).toLocaleTimeString('es-ES')}</span>
-            </div>
+      <form onSubmit={handleSaveSettings} className="space-y-5">
+        {/* 1. Base Currency */}
+        <div className="bg-slate-900 border border-slate-800/80 rounded-2xl p-5 space-y-3.5">
+          <div className="flex items-center gap-2">
+            <DollarSign className="w-4 h-4 text-[#FF7315]" />
+            <h3 className="text-sm font-semibold text-slate-100">Moneda principal</h3>
+          </div>
+          <p className="text-xs text-slate-400">
+            Todos los precios de tus productos se manejan en esta moneda.
+          </p>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
-              <div>
-                <label className="block text-slate-300 text-xs font-semibold mb-1.5">Tasa Oficial (Bs.)</label>
-                <div className="relative">
-                  <input
-                    type="number"
-                    step="0.01"
-                    required
-                    value={exchangeRate}
-                    onChange={(e) => setExchangeRate(e.target.value)}
-                    className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-lg font-extrabold text-cyan-400 focus:outline-none focus:border-cyan-500"
-                  />
-                  <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400">Bs. / $</span>
-                </div>
-              </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            {ALL_CURRENCY_CODES.map((code) => {
+              const meta = CURRENCIES[code];
+              const active = baseCurrency === code;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  onClick={() => handleSelectBaseCurrency(code)}
+                  className={`p-3.5 rounded-xl border text-left transition-all ${
+                    active
+                      ? 'bg-[#FF7315]/15 border-[#FF7315] text-slate-100'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="text-sm font-bold">{meta.name}</div>
+                  <div className="text-xs font-mono text-slate-400 mt-0.5">{meta.symbol} ({meta.code})</div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
 
-              <div className="p-4 rounded-xl bg-slate-900/60 border border-slate-800 text-xs space-y-1">
-                <span className="text-slate-400 font-semibold block">Calculadora de Conversión Rápida</span>
-                <div className="text-slate-200">
-                  $10.00 USD = <strong className="text-cyan-400">{(parseFloat(exchangeRate || '0') * 10).toFixed(2)} Bs.</strong>
-                </div>
-                <div className="text-slate-200">
-                  $50.00 USD = <strong className="text-cyan-400">{(parseFloat(exchangeRate || '0') * 50).toFixed(2)} Bs.</strong>
-                </div>
-              </div>
-            </div>
+        {/* 2. Secondary Currencies & Rates */}
+        <div className="bg-slate-900 border border-slate-800/80 rounded-2xl p-5 space-y-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-100">Otras monedas que recibes</h3>
+            <p className="text-xs text-slate-400 mt-0.5">
+              Activa las monedas adicionales para mostrar precios y cobrar en caja.
+            </p>
           </div>
 
-          {/* Tax & Fiscal Settings */}
-          <div className="glass-panel p-6 rounded-2xl border border-slate-800 space-y-4">
-            <div className="flex items-center gap-2.5 border-b border-slate-800/80 pb-3">
-              <div className="p-2.5 rounded-xl bg-indigo-500/10 text-indigo-400 border border-indigo-500/20">
-                <Percent className="w-5 h-5" />
-              </div>
-              <div>
-                <h4 className="text-sm font-bold text-slate-100">Configuración Fiscal e Impuestos</h4>
-                <p className="text-xs text-slate-400">Porcentaje de IVA y aplicación en tickets de venta</p>
-              </div>
-            </div>
+          <div className="space-y-3">
+            {secondaryOptions.map((code) => {
+              const meta = CURRENCIES[code];
+              const isEnabled = enabledCurrencies.includes(code);
+              const label = getNaturalInputLabel(baseCurrency, code);
+              const unit = getNaturalInputUnit(baseCurrency, code);
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-slate-300 text-xs font-semibold mb-1.5">Alícuota IVA (%)</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={taxRate}
-                  onChange={(e) => setTaxRate(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-slate-200 text-xs font-bold"
-                />
-              </div>
+              return (
+                <div
+                  key={code}
+                  className={`p-4 rounded-xl border transition-colors ${
+                    isEnabled ? 'bg-slate-950 border-slate-700' : 'bg-slate-950/50 border-slate-800/70'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-xs sm:text-sm font-semibold text-slate-100">
+                        {meta.name} ({meta.short})
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {isEnabled ? 'Activa en precios, catálogo y cajas' : 'Desactivada'}
+                      </div>
+                    </div>
 
-              <div className="flex items-center justify-between p-3 rounded-xl bg-slate-900/60 border border-slate-800">
-                <div>
-                  <span className="text-xs font-bold text-slate-200 block">Habilitar Cobro de IVA</span>
-                  <span className="text-[11px] text-slate-400">Aplica porcentaje en ventas POS</span>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={isEnabled}
+                      onClick={() => toggleSecondaryCurrency(code)}
+                      className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors shrink-0 ${
+                        isEnabled ? 'bg-[#FF7315]' : 'bg-slate-700'
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                          isEnabled ? 'translate-x-6' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {isEnabled && (
+                    <div className="mt-3 pt-3 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <span className="text-xs text-slate-300 font-medium">{label}</span>
+                      <div className="relative sm:w-52">
+                        <input
+                          type="number"
+                          step="any"
+                          min="0.0001"
+                          required
+                          value={rateInputs[code]}
+                          onChange={(e) =>
+                            setRateInputs((prev) => ({ ...prev, [code]: e.target.value }))
+                          }
+                          className="w-full bg-slate-900 border border-slate-700 rounded-xl pl-3 pr-14 py-2 text-sm font-mono font-bold text-slate-100 focus:outline-none focus:border-[#FF7315]"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-semibold text-slate-400">
+                          {unit}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <input
-                  type="checkbox"
-                  checked={enableTaxes}
-                  onChange={(e) => setEnableTaxes(e.target.checked)}
-                  className="w-5 h-5 accent-cyan-500 cursor-pointer"
-                />
-              </div>
-            </div>
+              );
+            })}
           </div>
+        </div>
 
-          {/* Auto POS Sync Switch */}
-          <div className="glass-panel p-6 rounded-2xl border border-slate-800 space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  <Monitor className="w-5 h-5" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-slate-100">Sincronización Automática con Terminales TRIAK POS</h4>
-                  <p className="text-xs text-slate-400">Transmite la tasa cambiaria actualizada en tiempo real a todas las cajas registradoras</p>
-                </div>
-              </div>
+        {/* 3. Taxes & Auto-update boxes */}
+        <div className="bg-slate-900 border border-slate-800/80 rounded-2xl p-5 space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+            <div>
+              <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
+                <Percent className="w-3.5 h-3.5 text-[#FF7315]" />
+                <span>IVA (%)</span>
+              </label>
+              <input
+                type="number"
+                step="0.1"
+                min="0"
+                max="100"
+                disabled={!enableTaxes}
+                value={taxRate}
+                onChange={(e) => setTaxRate(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs font-mono font-bold text-slate-100 disabled:opacity-40"
+              />
+            </div>
+
+            <div className="flex items-center justify-between p-3.5 rounded-xl bg-slate-950 border border-slate-800">
+              <span className="text-xs font-medium text-slate-200">Cobrar IVA en ventas</span>
               <input
                 type="checkbox"
-                checked={autoSync}
-                onChange={(e) => setAutoSync(e.target.checked)}
-                className="w-5 h-5 accent-cyan-500 cursor-pointer"
+                checked={enableTaxes}
+                onChange={(e) => setEnableTaxes(e.target.checked)}
+                className="w-4 h-4 accent-[#FF7315] cursor-pointer"
               />
             </div>
           </div>
 
-          <button
-            type="submit"
-            disabled={saving}
-            className="w-full py-3.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-xs shadow-lg shadow-cyan-500/20 transition-all flex items-center justify-center gap-2"
-          >
-            <Save className="w-4 h-4" />
-            <span>{saving ? 'Guardando y Transmitiendo Tasa...' : 'Guardar Cambios y Transmitir Tasa a TRIAK POS'}</span>
-          </button>
-        </form>
-
-        {/* Right Info Panel */}
-        <div className="lg:col-span-4 space-y-6">
-          <div className="glass-panel p-6 rounded-2xl border border-slate-800 space-y-4">
-            <h4 className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
-              <Shield className="w-4 h-4 text-cyan-400" />
-              Gobernanza de Tasa en TRIAK Manager
-            </h4>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Al modificar la tasa cambiaria en TRIAK Manager, el servidor emite una notificación de actualización a través del canal WebSocket (<code className="text-cyan-300">/ws/live-sync</code>).
-            </p>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              Las terminales locales de <strong>TRIAK POS</strong> actualizan automáticamente sus precios de venta en moneda local (Bs.) sin interrumpir las sesiones de caja abiertas.
-            </p>
-
-            <div className="pt-3 border-t border-slate-800 text-[11px] text-slate-500 font-mono">
-              Servidor Central: ONLINE<br />
-              Canal Live Sync: ACTIVO<br />
-              Moneda Referencia: USD ($)
+          <div className="pt-3 border-t border-slate-800 flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <Monitor className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="text-xs text-slate-300">Actualizar tasas automáticamente en las cajas</span>
             </div>
+            <input
+              type="checkbox"
+              checked={autoSync}
+              onChange={(e) => setAutoSync(e.target.checked)}
+              className="w-4 h-4 accent-[#FF7315] cursor-pointer"
+            />
           </div>
         </div>
-      </div>
+
+        <button
+          type="submit"
+          disabled={saving}
+          className="w-full py-3 rounded-xl bg-[#FF7315] hover:bg-[#e5620c] disabled:opacity-50 text-white font-semibold text-xs transition-colors flex items-center justify-center gap-2"
+        >
+          <Save className="w-4 h-4" />
+          <span>{saving ? 'Guardando...' : 'Guardar cambios'}</span>
+        </button>
+      </form>
     </div>
   );
 };
+
+export default SettingsPage;

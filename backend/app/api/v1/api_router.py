@@ -17,7 +17,7 @@ from app.schemas.schemas import (
     PaymentReportVerifySchema, PaymentReportRejectSchema,
     PosPushPayload, PosPushResponse,
     SystemSettingsUpdate, SystemSettingsResponse,
-    CashDenominationsSchema, DEFAULT_CASH_DENOMINATIONS,
+    CashDenominationsSchema, DEFAULT_CASH_DENOMINATIONS, SUPPORTED_CURRENCIES, CURRENCY_SYMBOLS,
     ProductCreate, ProductUpdate, ProductBulkImportRequest,
     normalize_product_type, normalize_tax_type, normalize_unit_measure,
     ShrinkageCreate, StockTransferCreate,
@@ -105,10 +105,11 @@ global_settings = {
 
 
 def _normalize_cash_denominations(raw: Any) -> Dict[str, List[int]]:
-    """Normaliza y garantiza denominaciones válidas USD/VES con fallback a valores por defecto."""
+    """Normaliza y garantiza denominaciones válidas USD/VES/COP con fallback a valores por defecto."""
     default_copy = {
         "USD": list(DEFAULT_CASH_DENOMINATIONS["USD"]),
         "VES": list(DEFAULT_CASH_DENOMINATIONS["VES"]),
+        "COP": list(DEFAULT_CASH_DENOMINATIONS["COP"]),
     }
     if not raw:
         return default_copy
@@ -121,7 +122,7 @@ def _normalize_cash_denominations(raw: Any) -> Dict[str, List[int]]:
         return default_copy
 
     result: Dict[str, List[int]] = {}
-    for curr in ("USD", "VES"):
+    for curr in ("USD", "VES", "COP"):
         vals = raw.get(curr)
         if isinstance(vals, list):
             clean_vals = sorted({int(x) for x in vals if not isinstance(x, bool) and isinstance(x, (int, float)) and int(x) == x and int(x) > 0})
@@ -129,6 +130,66 @@ def _normalize_cash_denominations(raw: Any) -> Dict[str, List[int]]:
         else:
             result[curr] = default_copy[curr]
     return result
+
+
+def _normalize_currency_config(
+    base_currency: Optional[str],
+    enabled_currencies: Any,
+    exchange_rates: Any,
+    fallback_bs_rate: float = 36.50,
+) -> tuple[str, List[str], Dict[str, float]]:
+    """
+    Normaliza la configuración multimoneda:
+    - base_currency: 'USD' | 'VES' | 'COP' (por defecto 'USD').
+    - enabled_currencies: lista de monedas secundarias activas distintas de base_currency.
+    - exchange_rates: mapa { 'USD': float, 'VES': float, 'COP': float } donde cada valor
+      representa cuántas unidades de esa moneda equivalen a 1 unidad de base_currency.
+    """
+    base = (base_currency or "USD").strip().upper()
+    if base not in SUPPORTED_CURRENCIES:
+        base = "USD"
+
+    if isinstance(enabled_currencies, str):
+        try:
+            enabled_currencies = json.loads(enabled_currencies)
+        except Exception:
+            enabled_currencies = None
+    if isinstance(enabled_currencies, list):
+        enabled = []
+        for c in enabled_currencies:
+            code = str(c or "").strip().upper()
+            if code in SUPPORTED_CURRENCIES and code != base and code not in enabled:
+                enabled.append(code)
+    else:
+        enabled = ["VES"] if base != "VES" else ["USD"]
+
+    if isinstance(exchange_rates, str):
+        try:
+            exchange_rates = json.loads(exchange_rates)
+        except Exception:
+            exchange_rates = None
+
+    bs_val = float(fallback_bs_rate) if fallback_bs_rate and float(fallback_bs_rate) > 0 else 36.50
+    defaults_from_usd = {"USD": 1.0, "VES": bs_val, "COP": 4200.0}
+    base_in_usd = defaults_from_usd.get(base, 1.0)
+    rates: Dict[str, float] = {
+        code: round(defaults_from_usd[code] / base_in_usd, 6)
+        for code in ("USD", "VES", "COP")
+    }
+    if isinstance(exchange_rates, dict):
+        for code in ("USD", "VES", "COP"):
+            raw_r = exchange_rates.get(code)
+            if raw_r is not None:
+                try:
+                    fval = float(raw_r)
+                    if fval > 0:
+                        rates[code] = fval
+                except Exception:
+                    pass
+    if base == "USD" and bs_val > 0:
+        rates["VES"] = bs_val
+    rates[base] = 1.0
+    return base, enabled, rates
 
 
 async def _get_business_cash_denominations(biz_id: Optional[str], db: AsyncSession) -> Dict[str, List[int]]:
@@ -149,9 +210,9 @@ async def _get_business_cash_denominations(biz_id: Optional[str], db: AsyncSessi
 
 
 def _compute_cash_rules(cash_denoms: Dict[str, List[int]]) -> Dict[str, Dict[str, int]]:
-    """Calcula billete mínimo y GCD por moneda para validación rápida en Xion-POS."""
+    """Calcula billete mínimo y GCD por moneda para validación rápida en TRIAK POS."""
     rules: Dict[str, Dict[str, int]] = {}
-    for curr in ("USD", "VES"):
+    for curr in ("USD", "VES", "COP"):
         denoms = cash_denoms.get(curr) or DEFAULT_CASH_DENOMINATIONS[curr]
         rules[curr] = {
             "min_bill": min(denoms) if denoms else 1,
@@ -316,12 +377,14 @@ async def get_exchange_rate(
     """
     current_user = await get_optional_current_user(authorization, db)
     biz_id = x_business_id or (current_user.business_id if current_user else None)
+    if not biz_id and authorization:
+        biz_id, _ = _require_tenant_context(authorization)
 
     setting = None
     if biz_id:
         res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == biz_id))
         setting = res.scalar_one_or_none()
-    if not setting:
+    elif not authorization:
         res = await db.execute(select(SystemSettingsModel).order_by(SystemSettingsModel.updated_at.desc()).limit(1))
         setting = res.scalar_one_or_none()
 
@@ -331,13 +394,17 @@ async def get_exchange_rate(
             b_res = await db.execute(select(BusinessModel.id).order_by(BusinessModel.created_at.asc()).limit(1))
             target_biz = b_res.scalar_one_or_none()
         if target_biz:
+            base_c, en_c, rates_c = _normalize_currency_config("USD", ["VES"], None, float(global_settings["current_exchange_rate_bs"]))
             setting = SystemSettingsModel(
                 business_id=target_biz,
-                current_exchange_rate_bs=global_settings["current_exchange_rate_bs"],
+                base_currency=base_c,
+                enabled_currencies=en_c,
+                exchange_rates=rates_c,
+                current_exchange_rate_bs=rates_c.get("VES", float(global_settings["current_exchange_rate_bs"])),
                 tax_rate=global_settings["tax_rate"],
                 enable_taxes=global_settings["enable_taxes"],
                 auto_sync_pos=global_settings["auto_sync_pos"],
-                currency_symbol=global_settings["currency_symbol"],
+                currency_symbol=CURRENCY_SYMBOLS.get(base_c, "$"),
                 cash_denominations=_normalize_cash_denominations(global_settings.get("cash_denominations")),
                 updated_at=datetime.utcnow()
             )
@@ -347,20 +414,24 @@ async def get_exchange_rate(
 
     if setting:
         norm_denoms = _normalize_cash_denominations(setting.cash_denominations)
-        global_settings["current_exchange_rate_bs"] = float(setting.current_exchange_rate_bs)
-        global_settings["tax_rate"] = float(setting.tax_rate)
-        global_settings["enable_taxes"] = bool(setting.enable_taxes)
-        global_settings["auto_sync_pos"] = bool(setting.auto_sync_pos)
-        global_settings["currency_symbol"] = str(setting.currency_symbol)
-        global_settings["cash_denominations"] = norm_denoms
+        base_c, en_c, rates_c = _normalize_currency_config(
+            getattr(setting, "base_currency", "USD"),
+            getattr(setting, "enabled_currencies", None),
+            getattr(setting, "exchange_rates", None),
+            float(setting.current_exchange_rate_bs or 36.50),
+        )
+        bs_rate = float(rates_c.get("VES") or setting.current_exchange_rate_bs or 36.50)
         return {
             "id": str(setting.id),
             "business_id": str(setting.business_id),
-            "current_exchange_rate_bs": float(setting.current_exchange_rate_bs),
+            "base_currency": base_c,
+            "enabled_currencies": en_c,
+            "exchange_rates": rates_c,
+            "current_exchange_rate_bs": bs_rate,
             "tax_rate": float(setting.tax_rate),
             "enable_taxes": bool(setting.enable_taxes),
             "auto_sync_pos": bool(setting.auto_sync_pos),
-            "currency_symbol": str(setting.currency_symbol),
+            "currency_symbol": CURRENCY_SYMBOLS.get(base_c, str(setting.currency_symbol or "$")),
             "cash_denominations": norm_denoms,
             "updated_at": setting.updated_at or datetime.utcnow()
         }
@@ -375,21 +446,50 @@ async def update_exchange_rate(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Actualiza la tasa oficial y configuración fiscal en PostgreSQL con persistencia real.
+    Actualiza la moneda base, tasas multimoneda (USD / VES / COP) y configuración fiscal en PostgreSQL.
     """
     verify_system_operational()
     current_user = await get_optional_current_user(authorization, db)
     biz_id = x_business_id or (current_user.business_id if current_user else None)
+    if not biz_id and authorization:
+        biz_id, _ = _require_tenant_context(authorization)
 
     setting = None
     if biz_id:
         res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == biz_id))
         setting = res.scalar_one_or_none()
-    if not setting:
+    elif not authorization:
         res = await db.execute(select(SystemSettingsModel).order_by(SystemSettingsModel.updated_at.desc()).limit(1))
         setting = res.scalar_one_or_none()
 
     denoms_dict = payload.cash_denominations.model_dump() if payload.cash_denominations else None
+    existing_base = getattr(setting, "base_currency", "USD") if setting else "USD"
+    existing_enabled = getattr(setting, "enabled_currencies", None) if setting else ["VES"]
+    existing_rates = dict(getattr(setting, "exchange_rates", None) or {}) if setting else {}
+
+    incoming_rates = dict(existing_rates)
+    if payload.exchange_rates:
+        incoming_rates.update(payload.exchange_rates)
+    if payload.current_exchange_rate_bs and payload.current_exchange_rate_bs > 0:
+        if payload.exchange_rates is None or "VES" not in payload.exchange_rates:
+            incoming_rates["VES"] = float(payload.current_exchange_rate_bs)
+
+    effective_bs_input = float(
+        (payload.exchange_rates.get("VES") if payload.exchange_rates and payload.exchange_rates.get("VES") else None)
+        or payload.current_exchange_rate_bs
+        or incoming_rates.get("VES")
+        or (setting.current_exchange_rate_bs if setting else 36.50)
+        or 36.50
+    )
+
+    base_c, en_c, rates_c = _normalize_currency_config(
+        payload.base_currency or existing_base,
+        payload.enabled_currencies if payload.enabled_currencies is not None else existing_enabled,
+        incoming_rates,
+        effective_bs_input,
+    )
+    bs_rate = float(rates_c.get("VES") or payload.current_exchange_rate_bs or 36.50)
+    resolved_symbol = payload.currency_symbol or CURRENCY_SYMBOLS.get(base_c, "$")
 
     try:
         if not setting:
@@ -401,21 +501,27 @@ async def update_exchange_rate(
                 raise HTTPException(status_code=404, detail="No se encontró un negocio registrado para guardar la configuración.")
             setting = SystemSettingsModel(
                 business_id=target_biz,
-                current_exchange_rate_bs=payload.current_exchange_rate_bs,
+                base_currency=base_c,
+                enabled_currencies=en_c,
+                exchange_rates=rates_c,
+                current_exchange_rate_bs=bs_rate,
                 tax_rate=payload.tax_rate,
                 enable_taxes=payload.enable_taxes,
                 auto_sync_pos=payload.auto_sync_pos,
-                currency_symbol=payload.currency_symbol,
+                currency_symbol=resolved_symbol,
                 cash_denominations=denoms_dict or _normalize_cash_denominations(None),
                 updated_at=datetime.utcnow()
             )
             db.add(setting)
         else:
-            setting.current_exchange_rate_bs = payload.current_exchange_rate_bs
+            setting.base_currency = base_c
+            setting.enabled_currencies = en_c
+            setting.exchange_rates = rates_c
+            setting.current_exchange_rate_bs = bs_rate
             setting.tax_rate = payload.tax_rate
             setting.enable_taxes = payload.enable_taxes
             setting.auto_sync_pos = payload.auto_sync_pos
-            setting.currency_symbol = payload.currency_symbol
+            setting.currency_symbol = resolved_symbol
             if denoms_dict is not None:
                 setting.cash_denominations = denoms_dict
             setting.updated_at = datetime.utcnow()
@@ -426,25 +532,21 @@ async def update_exchange_rate(
         raise
     except Exception as e:
         await db.rollback()
-        logger.error(f"[SETTINGS] Error actualizando tasa cambiaria en BD: {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Error persistiendo la tasa cambiaria: {str(e)}")
+        logger.error(f"[SETTINGS] Error actualizando configuración monetaria en BD: {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Error persistiendo la configuración monetaria: {str(e)}")
 
     norm_denoms = _normalize_cash_denominations(setting.cash_denominations)
-    global_settings["current_exchange_rate_bs"] = float(setting.current_exchange_rate_bs)
-    global_settings["tax_rate"] = float(setting.tax_rate)
-    global_settings["enable_taxes"] = bool(setting.enable_taxes)
-    global_settings["auto_sync_pos"] = bool(setting.auto_sync_pos)
-    global_settings["currency_symbol"] = str(setting.currency_symbol)
-    global_settings["cash_denominations"] = norm_denoms
-
     return {
         "id": str(setting.id),
         "business_id": str(setting.business_id),
-        "current_exchange_rate_bs": float(setting.current_exchange_rate_bs),
+        "base_currency": base_c,
+        "enabled_currencies": en_c,
+        "exchange_rates": rates_c,
+        "current_exchange_rate_bs": bs_rate,
         "tax_rate": float(setting.tax_rate),
         "enable_taxes": bool(setting.enable_taxes),
         "auto_sync_pos": bool(setting.auto_sync_pos),
-        "currency_symbol": str(setting.currency_symbol),
+        "currency_symbol": resolved_symbol,
         "cash_denominations": norm_denoms,
         "updated_at": setting.updated_at or datetime.utcnow()
     }
@@ -459,11 +561,14 @@ async def get_cash_denominations(
     """Retorna la configuración de billetes (USD / VES) activa para el negocio."""
     current_user = await get_optional_current_user(authorization, db)
     biz_id = x_business_id or (current_user.business_id if current_user else None)
+    if not biz_id and authorization:
+        biz_id, _ = _require_tenant_context(authorization)
     denoms = await _get_business_cash_denominations(biz_id, db)
     return {
         "cash_denominations": denoms,
         "USD": denoms["USD"],
         "VES": denoms["VES"],
+        "COP": denoms.get("COP", DEFAULT_CASH_DENOMINATIONS["COP"]),
     }
 
 
@@ -478,8 +583,14 @@ async def update_cash_denominations(
     verify_system_operational()
     current_user = await get_optional_current_user(authorization, db)
     biz_id = x_business_id or (current_user.business_id if current_user else None)
+    if not biz_id and authorization:
+        biz_id, _ = _require_tenant_context(authorization)
 
-    denoms_dict = {"USD": payload.USD, "VES": payload.VES}
+    denoms_dict = {
+        "USD": payload.USD,
+        "VES": payload.VES,
+        "COP": payload.COP or list(DEFAULT_CASH_DENOMINATIONS["COP"]),
+    }
     global_settings["cash_denominations"] = denoms_dict
 
     try:
@@ -525,6 +636,7 @@ async def update_cash_denominations(
         "cash_denominations": denoms_dict,
         "USD": denoms_dict["USD"],
         "VES": denoms_dict["VES"],
+        "COP": denoms_dict["COP"],
     }
 
 
@@ -1610,6 +1722,10 @@ async def complete_onboarding(
         email_res = await db.execute(select(BusinessModel).where(BusinessModel.email == clean_email))
         biz = email_res.scalar_one_or_none()
 
+    clean_country = "Venezuela"
+    clean_state = (getattr(p_comp, "state", None) or "Zulia").strip() or "Zulia"
+    clean_municipality = (getattr(p_comp, "municipality", None) or "Maracaibo").strip() or "Maracaibo"
+
     if not biz:
         new_biz_id = f"biz-{uuid.uuid4().hex[:12]}"
         biz = BusinessModel(
@@ -1619,6 +1735,9 @@ async def complete_onboarding(
             tax_id=clean_tax_id or f"J-{uuid.uuid4().hex[:8].upper()}-0",
             phone=clean_phone,
             email=clean_email or f"biz-{uuid.uuid4().hex[:6]}@xion.com",
+            country=clean_country,
+            state=clean_state,
+            municipality=clean_municipality,
             is_active=True,
             status="active"
         )
@@ -1633,6 +1752,9 @@ async def complete_onboarding(
             biz.phone = clean_phone
         if clean_email:
             biz.email = clean_email
+        biz.country = clean_country
+        biz.state = clean_state
+        biz.municipality = clean_municipality
         biz.is_active = True
         biz.status = "active"
         user.business_id = biz.id
@@ -1640,31 +1762,43 @@ async def complete_onboarding(
 
     await db.flush()
 
-    # 3. Guardar configuraciones del sistema del tenant específico
+    # 3. Guardar configuraciones monetarias y fiscales del tenant específico
+    base_c, en_c, rates_c = _normalize_currency_config(
+        getattr(payload, "base_currency", "USD"),
+        getattr(payload, "enabled_currencies", None),
+        getattr(payload, "exchange_rates", None),
+        float(payload.current_exchange_rate_bs or 36.50),
+    )
+    bs_rate_val = float(rates_c.get("VES") or payload.current_exchange_rate_bs or 36.50)
+
     sys_res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == biz.id))
     sys_setting = sys_res.scalar_one_or_none()
     if not sys_setting:
         sys_setting = SystemSettingsModel(
             business_id=biz.id,
-            current_exchange_rate_bs=payload.current_exchange_rate_bs or 36.50,
+            base_currency=base_c,
+            enabled_currencies=en_c,
+            exchange_rates=rates_c,
+            current_exchange_rate_bs=bs_rate_val,
             tax_rate=payload.tax_rate or 16.00,
             enable_taxes=payload.enable_taxes if payload.enable_taxes is not None else True,
             auto_sync_pos=payload.auto_sync_pos if payload.auto_sync_pos is not None else True,
-            currency_symbol=payload.currency_symbol or "Bs.",
+            currency_symbol=CURRENCY_SYMBOLS.get(base_c, payload.currency_symbol or "$"),
             updated_at=datetime.utcnow()
         )
         db.add(sys_setting)
     else:
-        if payload.current_exchange_rate_bs is not None:
-            sys_setting.current_exchange_rate_bs = payload.current_exchange_rate_bs
+        sys_setting.base_currency = base_c
+        sys_setting.enabled_currencies = en_c
+        sys_setting.exchange_rates = rates_c
+        sys_setting.current_exchange_rate_bs = bs_rate_val
         if payload.tax_rate is not None:
             sys_setting.tax_rate = payload.tax_rate
         if payload.enable_taxes is not None:
             sys_setting.enable_taxes = payload.enable_taxes
         if payload.auto_sync_pos is not None:
             sys_setting.auto_sync_pos = payload.auto_sync_pos
-        if payload.currency_symbol:
-            sys_setting.currency_symbol = payload.currency_symbol
+        sys_setting.currency_symbol = CURRENCY_SYMBOLS.get(base_c, payload.currency_symbol or "$")
         sys_setting.updated_at = datetime.utcnow()
         db.add(sys_setting)
 
@@ -1838,7 +1972,10 @@ async def complete_onboarding(
             "id": biz.id,
             "legal_name": biz.legal_name,
             "trade_name": biz.trade_name,
-            "tax_id": biz.tax_id
+            "tax_id": biz.tax_id,
+            "country": biz.country or "Venezuela",
+            "state": biz.state or "Zulia",
+            "municipality": biz.municipality or "Maracaibo",
         },
         "plan": {
             "code": payload.plan_code or "TRIAL",
@@ -1848,6 +1985,9 @@ async def complete_onboarding(
             "trial_ends_at": trial_ends.isoformat()
         },
         "settings": {
+            "base_currency": sys_setting.base_currency or "USD",
+            "enabled_currencies": sys_setting.enabled_currencies or ["VES"],
+            "exchange_rates": sys_setting.exchange_rates or {},
             "currency_symbol": sys_setting.currency_symbol,
             "current_exchange_rate_bs": float(sys_setting.current_exchange_rate_bs),
             "tax_rate": float(sys_setting.tax_rate),
@@ -2312,6 +2452,8 @@ async def get_dashboard_metrics(
     verify_system_operational()
     current_user = await get_optional_current_user(authorization, db)
     biz_id = x_business_id or (current_user.business_id if current_user else None)
+    if not biz_id and authorization:
+        biz_id, _ = _require_tenant_context(authorization)
     if not biz_id:
         b_res = await db.execute(select(BusinessModel.id).order_by(BusinessModel.created_at.asc()).limit(1))
         biz_id = b_res.scalar_one_or_none()
@@ -7304,15 +7446,24 @@ async def pos_sync_bootstrap(
     biz_phone = biz_model.phone if biz_model else ""
     biz_email = biz_model.email if biz_model else ""
 
-    # 3. Tasa de cambio del negocio desde business_settings
+    # 3. Configuración multimoneda del negocio desde business_settings
     store_rate = 36.50
+    store_base_currency = "USD"
+    store_enabled_currencies: List[str] = ["VES"]
+    store_exchange_rates: Dict[str, float] = {"USD": 1.0, "VES": 36.50, "COP": 4200.0}
     enable_taxes = True
     tax_rate = 16.0
     try:
         bs_res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == resolved_biz_id))
         bs_obj = bs_res.scalar_one_or_none()
-        if bs_obj and bs_obj.current_exchange_rate_bs:
-            store_rate = float(bs_obj.current_exchange_rate_bs)
+        if bs_obj:
+            store_base_currency, store_enabled_currencies, store_exchange_rates = _normalize_currency_config(
+                getattr(bs_obj, "base_currency", "USD"),
+                getattr(bs_obj, "enabled_currencies", None),
+                getattr(bs_obj, "exchange_rates", None),
+                float(bs_obj.current_exchange_rate_bs or 36.50),
+            )
+            store_rate = float(store_exchange_rates.get("VES") or bs_obj.current_exchange_rate_bs or 36.50)
             enable_taxes = bs_obj.enable_taxes
             tax_rate = float(bs_obj.tax_rate or 16.0)
         else:
@@ -7620,12 +7771,17 @@ async def pos_sync_bootstrap(
             "tax_id": biz_tax,
             "phone": biz_phone,
             "email": biz_email,
-            "currency": "USD",
-            "secondary_currency": "VES"
+            "country": getattr(biz_model, "country", "Venezuela") if biz_model else "Venezuela",
+            "state": getattr(biz_model, "state", "Zulia") if biz_model else "Zulia",
+            "municipality": getattr(biz_model, "municipality", "Maracaibo") if biz_model else "Maracaibo",
+            "currency": store_base_currency,
+            "base_currency": store_base_currency,
+            "secondary_currency": store_enabled_currencies[0] if store_enabled_currencies else "VES",
+            "enabled_currencies": store_enabled_currencies,
         },
         "branch": target_branch or {
             "id": resolved_branch_id or "branch-1",
-            "name": "Sucursal Principal - Xion",
+            "name": "Sucursal Principal - TRIAK",
             "address": "Sede Central"
         },
         "cash_register": target_cr or {
@@ -7634,11 +7790,20 @@ async def pos_sync_bootstrap(
             "status": "OPEN",
             "payment_methods": ["CASH_USD", "CASH_BS", "PAGO_MOVIL", "DEBIT_CARD"]
         },
+        "currency_config": {
+            "base_currency": store_base_currency,
+            "symbol": CURRENCY_SYMBOLS.get(store_base_currency, "$"),
+            "enabled_currencies": store_enabled_currencies,
+            "exchange_rates": store_exchange_rates,
+            "updated_at": datetime.utcnow().isoformat()
+        },
         "exchange_rate": {
             "rate": store_rate,
             "currency": "VES",
-            "base_currency": "USD",
+            "base_currency": store_base_currency,
             "symbol": "Bs.",
+            "rates": store_exchange_rates,
+            "enabled_currencies": store_enabled_currencies,
             "source": "Oficial del Negocio",
             "updated_at": datetime.utcnow().isoformat()
         },
@@ -7888,17 +8053,41 @@ async def pos_sync_delta(
         logger.error(f"[DELTA] Error consultando compras: {e}")
 
     cash_denoms = await _get_business_cash_denominations(resolved_biz_id, db)
+    delta_base_c = "USD"
+    delta_enabled_c: List[str] = ["VES"]
+    delta_rates_c: Dict[str, float] = {"USD": 1.0, "VES": store_rate, "COP": 4200.0}
+    try:
+        ds_res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == resolved_biz_id))
+        ds_obj = ds_res.scalar_one_or_none()
+        if ds_obj:
+            delta_base_c, delta_enabled_c, delta_rates_c = _normalize_currency_config(
+                getattr(ds_obj, "base_currency", "USD"),
+                getattr(ds_obj, "enabled_currencies", None),
+                getattr(ds_obj, "exchange_rates", None),
+                store_rate,
+            )
+    except Exception:
+        pass
 
     return {
         "status": "DELTA_SUCCESS",
         "server_timestamp": datetime.utcnow().isoformat(),
         "cash_denominations": cash_denoms,
         "cash_rules": _compute_cash_rules(cash_denoms),
+        "currency_config": {
+            "base_currency": delta_base_c,
+            "symbol": CURRENCY_SYMBOLS.get(delta_base_c, "$"),
+            "enabled_currencies": delta_enabled_c,
+            "exchange_rates": delta_rates_c,
+            "updated_at": datetime.utcnow().isoformat()
+        },
         "exchange_rate": {
             "rate": store_rate,
             "currency": "VES",
-            "base_currency": "USD",
+            "base_currency": delta_base_c,
             "symbol": "Bs.",
+            "rates": delta_rates_c,
+            "enabled_currencies": delta_enabled_c,
             "updated_at": datetime.utcnow().isoformat()
         },
         "payment_methods": _serialize_pos_payment_methods(include_inactive=True),
@@ -7933,10 +8122,32 @@ async def pos_sync_payment_config(
         resolved_biz_id = b_res.scalar_one_or_none() or "biz-25735853bd36"
 
     cash_denoms = await _get_business_cash_denominations(resolved_biz_id, db)
+    pc_base_c = "USD"
+    pc_enabled_c: List[str] = ["VES"]
+    pc_rates_c: Dict[str, float] = {"USD": 1.0, "VES": 36.50, "COP": 4200.0}
+    try:
+        pcs_res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == resolved_biz_id))
+        pcs_obj = pcs_res.scalar_one_or_none()
+        if pcs_obj:
+            pc_base_c, pc_enabled_c, pc_rates_c = _normalize_currency_config(
+                getattr(pcs_obj, "base_currency", "USD"),
+                getattr(pcs_obj, "enabled_currencies", None),
+                getattr(pcs_obj, "exchange_rates", None),
+                float(pcs_obj.current_exchange_rate_bs or 36.50),
+            )
+    except Exception:
+        pass
+
     return {
         "status": "PAYMENT_CONFIG_SUCCESS",
         "business_id": resolved_biz_id,
         "server_timestamp": datetime.utcnow().isoformat(),
+        "currency_config": {
+            "base_currency": pc_base_c,
+            "symbol": CURRENCY_SYMBOLS.get(pc_base_c, "$"),
+            "enabled_currencies": pc_enabled_c,
+            "exchange_rates": pc_rates_c,
+        },
         "payment_methods": _serialize_pos_payment_methods(include_inactive=True),
         "cash_denominations": cash_denoms,
         "cash_rules": _compute_cash_rules(cash_denoms),
@@ -7967,7 +8178,11 @@ async def pos_sync_update_denominations(
         b_res = await db.execute(select(BusinessModel.id).order_by(BusinessModel.created_at.asc()).limit(1))
         resolved_biz_id = b_res.scalar_one_or_none()
 
-    denoms_dict = {"USD": payload.USD, "VES": payload.VES}
+    denoms_dict = {
+        "USD": payload.USD,
+        "VES": payload.VES,
+        "COP": payload.COP or list(DEFAULT_CASH_DENOMINATIONS["COP"]),
+    }
     global_settings["cash_denominations"] = denoms_dict
 
     try:
@@ -11271,12 +11486,18 @@ async def get_public_catalog(
     if not cfg or not cfg.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Catálogo no disponible.")
 
-    # Tasa cambiaria vigente del negocio
+    # Configuración multimoneda vigente del negocio
     settings_res = await db.execute(
         select(SystemSettingsModel).where(SystemSettingsModel.business_id == cfg.business_id).limit(1)
     )
     sys_cfg = settings_res.scalar_one_or_none()
     exchange_rate = float(sys_cfg.current_exchange_rate_bs) if sys_cfg and sys_cfg.current_exchange_rate_bs else 0.0
+    base_curr, enabled_currs, rates_map = _normalize_currency_config(
+        getattr(sys_cfg, "base_currency", "USD") if sys_cfg else "USD",
+        getattr(sys_cfg, "enabled_currencies", None) if sys_cfg else ["VES"],
+        getattr(sys_cfg, "exchange_rates", None) if sys_cfg else None,
+        exchange_rate if exchange_rate > 0 else 36.50,
+    )
 
     # Categorías ocultas del catálogo
     hidden_cats_res = await db.execute(
@@ -11347,8 +11568,28 @@ async def get_public_catalog(
             if needle not in (p.name or "").lower() and needle not in (p.sku or "").lower() and needle not in (p.description or "").lower():
                 continue
 
-        sale_usd = round(float(p.sale_price or 0.0), 2)
-        sale_bs = round(sale_usd * exchange_rate, 2) if exchange_rate > 0 else None
+        base_sale = round(float(p.sale_price or 0.0), 2)
+        computed_all = {
+            "USD": round(base_sale * float(rates_map.get("USD", 1.0)), 2),
+            "VES": round(base_sale * float(rates_map.get("VES", 1.0)), 2),
+            "COP": round(base_sale * float(rates_map.get("COP", 1.0)), 0),
+        }
+
+        if mode == "HIDDEN":
+            visible_codes: List[str] = []
+        elif mode == "BASE_ONLY":
+            visible_codes = [base_curr]
+        elif mode == "USD_ONLY":
+            visible_codes = ["USD"]
+        elif mode == "VES_ONLY":
+            visible_codes = ["VES"]
+        elif mode == "COP_ONLY":
+            visible_codes = ["COP"]
+        else:
+            # 'ALL' or legacy 'BOTH' -> base_currency + enabled_currencies
+            visible_codes = [base_curr] + [c for c in enabled_currs if c != base_curr]
+
+        visible_prices = {c: computed_all[c] for c in visible_codes if c in computed_all}
         thumb_url, medium_url = _resolve_catalog_image_urls(p.image_url)
 
         # Proyección estricta de seguridad (sin costos, márgenes, proveedores, usuarios ni stock interno)
@@ -11359,8 +11600,12 @@ async def get_public_catalog(
             "category": cat_name,
             "unit_measure": p.unit_measure or "UND",
             "in_stock": in_stock,
-            "price_usd": sale_usd if mode in ("USD_ONLY", "BOTH") else None,
-            "price_bs": sale_bs if mode in ("VES_ONLY", "BOTH") else None,
+            "base_currency": base_curr,
+            "base_price": base_sale if mode != "HIDDEN" else None,
+            "prices": visible_prices,
+            "price_usd": visible_prices.get("USD"),
+            "price_bs": visible_prices.get("VES"),
+            "price_cop": visible_prices.get("COP"),
             "image_thumb_url": thumb_url,
             "image_medium_url": medium_url,
         })
@@ -11379,7 +11624,10 @@ async def get_public_catalog(
             "description": cfg.description or "",
             "whatsapp_number": cfg.whatsapp_number or None,
             "price_display_mode": mode,
-            "exchange_rate": exchange_rate if mode in ("VES_ONLY", "BOTH") else None,
+            "base_currency": base_curr,
+            "enabled_currencies": enabled_currs,
+            "exchange_rates": rates_map if mode != "HIDDEN" else None,
+            "exchange_rate": rates_map.get("VES") if mode != "HIDDEN" else None,
             "generated_at": datetime.utcnow().isoformat() + "Z",
         },
         "categories": sorted(available_categories_set),

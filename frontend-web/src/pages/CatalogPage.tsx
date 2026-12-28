@@ -19,8 +19,9 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { api, resolveImageUrl } from '../services/api';
-import { Branch, CatalogConfig, PriceDisplayMode, ProductInventory } from '../types';
+import { Branch, CatalogConfig, CurrencyCode, PriceDisplayMode, ProductInventory } from '../types';
 import { QrCodeSvg } from '../components/QrCodeSvg';
+import { useCurrency, formatCurrencyValue, formatRateBadgeSummary, CURRENCIES } from '../utils/currency';
 
 export const CatalogPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
@@ -31,6 +32,7 @@ export const CatalogPage: React.FC = () => {
   const [branches, setBranches] = useState<Branch[]>([]);
   const [products, setProducts] = useState<ProductInventory[]>([]);
   const [exchangeRate, setExchangeRate] = useState<number>(0);
+  const currencyCtx = useCurrency();
 
   // Saved server snapshot (to detect slug change while active)
   const [savedConfig, setSavedConfig] = useState<CatalogConfig | null>(null);
@@ -257,25 +259,30 @@ export const CatalogPage: React.FC = () => {
         timeStyle: 'short',
       });
 
+      const getPdfCodes = (): CurrencyCode[] => {
+        if (pdfCurrencyMode === 'HIDDEN') return [];
+        if (pdfCurrencyMode === 'BASE_ONLY') return [currencyCtx.baseCurrency];
+        if (pdfCurrencyMode === 'USD_ONLY') return ['USD'];
+        if (pdfCurrencyMode === 'VES_ONLY') return ['VES'];
+        if (pdfCurrencyMode === 'COP_ONLY') return ['COP'];
+        return [
+          currencyCtx.baseCurrency,
+          ...currencyCtx.enabledCurrencies.filter((c) => c !== currencyCtx.baseCurrency),
+        ];
+      };
+
       const formatPriceHtml = (item: ProductInventory) => {
-        const usd = Number(item.sale_price || 0);
-        const bs = exchangeRate > 0 ? usd * exchangeRate : 0;
-        if (pdfCurrencyMode === 'HIDDEN') {
+        const baseVal = Number(item.sale_price || 0);
+        const codes = getPdfCodes();
+        if (codes.length === 0) {
           return `<span class="price-muted">Consultar</span>`;
         }
-        if (pdfCurrencyMode === 'USD_ONLY') {
-          return `<span class="price-main">$${usd.toFixed(2)}</span>`;
-        }
-        if (pdfCurrencyMode === 'VES_ONLY') {
-          return bs > 0
-            ? `<span class="price-main">${bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs</span>`
-            : `<span class="price-muted">Consultar</span>`;
-        }
-        return `<span class="price-main">$${usd.toFixed(2)}</span>${
-          bs > 0
-            ? `<span class="price-sub">${bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs</span>`
-            : ''
-        }`;
+        const [first, ...rest] = codes;
+        const mainStr = formatCurrencyValue(currencyCtx.convertTo(baseVal, first), first);
+        const restHtml = rest
+          .map((c) => `<span class="price-sub">${escapeHtml(formatCurrencyValue(currencyCtx.convertTo(baseVal, c), c))}</span>`)
+          .join('');
+        return `<span class="price-main">${escapeHtml(mainStr)}</span>${restHtml}`;
       };
 
       const sectionsHtml = pdfGroupedProducts
@@ -452,8 +459,8 @@ export const CatalogPage: React.FC = () => {
       <strong>Fecha de emisión</strong>
       <div>${escapeHtml(nowLabel)}</div>
       ${
-        exchangeRate > 0 && (pdfCurrencyMode === 'BOTH' || pdfCurrencyMode === 'VES_ONLY')
-          ? `<div>Tasa ref.: ${exchangeRate.toFixed(2)} Bs/$</div>`
+        pdfCurrencyMode !== 'HIDDEN' && currencyCtx.enabledCurrencies.length > 0
+          ? `<div>Tasas: ${escapeHtml(formatRateBadgeSummary(currencyCtx))}</div>`
           : ''
       }
     </div>
@@ -748,9 +755,11 @@ export const CatalogPage: React.FC = () => {
                   onChange={(e) => setPriceDisplayMode(e.target.value as PriceDisplayMode)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-slate-100 focus:outline-none focus:border-cyan-500/60"
                 >
-                  <option value="BOTH">USD y Bolívares (Tasa BCV vigente)</option>
-                  <option value="USD_ONLY">Solo Dólares (USD)</option>
+                  <option value="BOTH">Todas mis monedas activas</option>
+                  <option value="BASE_ONLY">Solo moneda principal ({CURRENCIES[currencyCtx.baseCurrency].short})</option>
+                  <option value="USD_ONLY">Solo Dólares ($)</option>
                   <option value="VES_ONLY">Solo Bolívares (Bs)</option>
+                  <option value="COP_ONLY">Solo Pesos Colombianos (COP)</option>
                   <option value="HIDDEN">Ocultar precios ("Consultar")</option>
                 </select>
                 {exchangeRate > 0 && (
@@ -1023,9 +1032,11 @@ export const CatalogPage: React.FC = () => {
                   onChange={(e) => setPdfCurrencyMode(e.target.value as PriceDisplayMode)}
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-slate-100"
                 >
-                  <option value="BOTH">USD y Bolívares</option>
-                  <option value="USD_ONLY">Solo USD</option>
+                  <option value="BOTH">Todas mis monedas activas</option>
+                  <option value="BASE_ONLY">Solo moneda principal ({CURRENCIES[currencyCtx.baseCurrency].short})</option>
+                  <option value="USD_ONLY">Solo Dólares ($)</option>
                   <option value="VES_ONLY">Solo Bolívares (Bs)</option>
+                  <option value="COP_ONLY">Solo Pesos Colombianos (COP)</option>
                   <option value="HIDDEN">Sin precios ("Consultar")</option>
                 </select>
               </div>

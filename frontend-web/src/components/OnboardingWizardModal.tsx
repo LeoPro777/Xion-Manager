@@ -7,10 +7,12 @@ import {
   FileSpreadsheet, QrCode, Copy, KeyRound, Clock, Shield,
   Share2, AlertTriangle, XCircle, MessageCircle
 } from 'lucide-react';
-import { User, XionPayPlan, SystemPreferences, Role, Branch } from '../types';
+import { User, XionPayPlan, SystemPreferences, Role, Branch, CurrencyCode } from '../types';
 import { api, applySystemPreferences, DEFAULT_PREFERENCES } from '../services/api';
 import { QrCodeSvg } from './QrCodeSvg';
 import { LocationMapPicker } from './LocationMapPicker';
+import { VENEZUELA_STATES, VENEZUELA_MUNICIPALITIES, getDefaultMunicipalityForState } from '../utils/venezuelaGeo';
+import { CURRENCIES, ALL_CURRENCY_CODES, syncCurrencyStateFromSettings } from '../utils/currency';
 
 interface OnboardingWizardModalProps {
   currentUser: User;
@@ -123,6 +125,10 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
   const [companyPhoneDigits, setCompanyPhoneDigits] = useState('');
   const [companyEmail, setCompanyEmail] = useState(currentUser.email || '');
   const [companyAddress, setCompanyAddress] = useState('');
+  const [companyCountry] = useState('Venezuela');
+  const [companyState, setCompanyState] = useState('Zulia');
+  const [companyMunicipality, setCompanyMunicipality] = useState('Maracaibo');
+  const [customMunicipalityMode, setCustomMunicipalityMode] = useState(false);
   const [businessMode, setBusinessMode] = useState<'physical' | 'digital'>('physical');
   const [deviceLat, setDeviceLat] = useState<number | null>(null);
   const [deviceLng, setDeviceLng] = useState<number | null>(null);
@@ -182,8 +188,15 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
   const [newCompDocNumber, setNewCompDocNumber] = useState('');
   const [newCompDocCheck, setNewCompDocCheck] = useState('');
 
-  // Paso 2: Configuraciones y Preferencias
-  const [currencySymbol, setCurrencySymbol] = useState('Bs.');
+  // Paso 2: Moneda Principal, Tasas Multimoneda y Preferencias
+  const [baseCurrency, setBaseCurrency] = useState<CurrencyCode>('USD');
+  const [enabledCurrencies, setEnabledCurrencies] = useState<CurrencyCode[]>(['VES']);
+  const [rateInputs, setRateInputs] = useState<Record<CurrencyCode, string>>({
+    USD: '1',
+    VES: '36.50',
+    COP: '4200',
+  });
+  const [currencySymbol, setCurrencySymbol] = useState('$');
   const [exchangeRate, setExchangeRate] = useState(36.50);
   const [taxRate, setTaxRate] = useState(16.00);
   const [enableTaxes, setEnableTaxes] = useState(true);
@@ -191,6 +204,23 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
   const [selectedTheme, setSelectedTheme] = useState<'dark' | 'light'>('dark');
   const [dateFormat, setDateFormat] = useState<'DD/MM/YYYY' | 'YYYY-MM-DD'>('DD/MM/YYYY');
   const [lowStockAlert, setLowStockAlert] = useState(true);
+
+  const isInverseOnboardingPair = (base: CurrencyCode, target: CurrencyCode) =>
+    (base === 'COP' && (target === 'USD' || target === 'VES')) || (base === 'VES' && target === 'USD');
+
+  const computeOnboardingRates = (): Record<string, number> => {
+    const out: Record<string, number> = { [baseCurrency]: 1 };
+    for (const c of ALL_CURRENCY_CODES) {
+      if (c === baseCurrency) continue;
+      const n = parseFloat(rateInputs[c]);
+      if (Number.isFinite(n) && n > 0) {
+        out[c] = isInverseOnboardingPair(baseCurrency, c) ? 1 / n : n;
+      } else {
+        out[c] = c === 'COP' ? 4200 : 36.5;
+      }
+    }
+    return out;
+  };
 
   // Paso 3: Selección de Plan (Plan Gratuito 30 Días primero)
   const [selectedPlanCode, setSelectedPlanCode] = useState('TRIAL');
@@ -504,6 +534,9 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
       const finalPersonalPhone = getFullPhone(personalAreaCode, personalPhoneDigits);
       const finalCompanyPhone = getFullPhone(companyAreaCode, companyPhoneDigits) || finalPersonalPhone;
 
+      const computedRates = computeOnboardingRates();
+      const bsRateFinal = Number(computedRates.VES || exchangeRate || 36.5);
+
       const payload = {
         user_id: currentUser.id,
         full_name: fullName.trim(),
@@ -513,11 +546,14 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
           legal_name: companyLegalName.trim() || companyTradeName.trim(),
           tax_id: finalTaxId,
           phone: finalCompanyPhone,
-          email: companyEmail.trim(),
+          email: (currentUser.email || companyEmail).trim(),
+          country: 'Venezuela',
+          state: companyState.trim() || 'Zulia',
+          municipality: companyMunicipality.trim() || 'Maracaibo',
           address:
             businessMode === 'digital'
-              ? 'Negocio no físico'
-              : companyAddress.trim() || 'Sede Principal',
+              ? `${companyMunicipality.trim() || 'Maracaibo'}, ${companyState.trim() || 'Zulia'} (No físico)`
+              : companyAddress.trim() || `${companyMunicipality.trim() || 'Maracaibo'}, ${companyState.trim() || 'Zulia'}`,
           ...(businessMode === 'physical' && deviceLat !== null && deviceLng !== null
             ? { latitude: deviceLat, longitude: deviceLng }
             : {})
@@ -528,8 +564,11 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
           tax_id: c.tax_id,
           address: c.address
         })),
-        currency_symbol: currencySymbol,
-        current_exchange_rate_bs: Number(exchangeRate),
+        base_currency: baseCurrency,
+        enabled_currencies: enabledCurrencies,
+        exchange_rates: computedRates,
+        currency_symbol: CURRENCIES[baseCurrency].symbol,
+        current_exchange_rate_bs: bsRateFinal,
         tax_rate: Number(taxRate),
         enable_taxes: enableTaxes,
         auto_sync_pos: autoSyncPos,
@@ -539,6 +578,17 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
       };
 
       const res = await api.completeOnboarding(payload);
+      const syncedCfg = {
+        base_currency: baseCurrency,
+        enabled_currencies: enabledCurrencies,
+        exchange_rates: computedRates,
+        current_exchange_rate_bs: bsRateFinal,
+        currency_symbol: CURRENCIES[baseCurrency].symbol,
+      };
+      syncCurrencyStateFromSettings(syncedCfg);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('xion:settings-updated', { detail: syncedCfg }));
+      }
 
       if ((res as any)?.access_token) {
         localStorage.setItem('xion_access_token', (res as any).access_token);
@@ -1459,6 +1509,96 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
                     />
                   </div>
 
+                  {/* País (Bloqueado: Venezuela), Estado (Zulia) y Municipio (Maracaibo) */}
+                  <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">País</label>
+                      <input
+                        type="text"
+                        value={companyCountry}
+                        readOnly
+                        disabled
+                        className="w-full bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 text-slate-400 cursor-not-allowed select-none min-h-[44px]"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-slate-400 font-semibold mb-1">Estado *</label>
+                      <select
+                        value={companyState}
+                        onChange={(e) => {
+                          const nextState = e.target.value;
+                          setCompanyState(nextState);
+                          setCustomMunicipalityMode(false);
+                          setCompanyMunicipality(getDefaultMunicipalityForState(nextState));
+                        }}
+                        className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-[#FF7315] min-h-[44px]"
+                      >
+                        {VENEZUELA_STATES.map((st) => (
+                          <option key={st} value={st} className="bg-slate-900 text-white">
+                            {st}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div data-field="companyMunicipality">
+                      <label className="block text-slate-400 font-semibold mb-1">Municipio *</label>
+                      {!customMunicipalityMode && (VENEZUELA_MUNICIPALITIES[companyState] || []).length > 0 ? (
+                        <select
+                          value={companyMunicipality}
+                          onChange={(e) => {
+                            if (e.target.value === '__CUSTOM__') {
+                              setCustomMunicipalityMode(true);
+                              setCompanyMunicipality('');
+                            } else {
+                              setCompanyMunicipality(e.target.value);
+                            }
+                            clearFieldError('companyMunicipality');
+                          }}
+                          className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 focus:outline-none focus:border-[#FF7315] min-h-[44px]"
+                        >
+                          {(VENEZUELA_MUNICIPALITIES[companyState] || []).map((mun) => (
+                            <option key={mun} value={mun} className="bg-slate-900 text-white">
+                              {mun}
+                            </option>
+                          ))}
+                          <option value="__CUSTOM__" className="bg-slate-900 text-[#FF7315]">
+                            Escribir otro...
+                          </option>
+                        </select>
+                      ) : (
+                        <div className="flex gap-1.5">
+                          <input
+                            type="text"
+                            value={companyMunicipality}
+                            onChange={(e) => {
+                              setCompanyMunicipality(e.target.value);
+                              clearFieldError('companyMunicipality');
+                            }}
+                            placeholder="Nombre del municipio"
+                            className={fieldInputClass('companyMunicipality', 'w-full bg-slate-900 border rounded-xl px-3 py-2 text-slate-100 focus:outline-none min-h-[44px]')}
+                          />
+                          {(VENEZUELA_MUNICIPALITIES[companyState] || []).length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setCustomMunicipalityMode(false);
+                                setCompanyMunicipality(getDefaultMunicipalityForState(companyState));
+                              }}
+                              className="px-2.5 rounded-xl bg-slate-800 text-slate-300 text-[11px]"
+                            >
+                              Lista
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {fieldErrors.companyMunicipality && (
+                        <p className="text-[11px] text-rose-400 mt-1">{fieldErrors.companyMunicipality}</p>
+                      )}
+                    </div>
+                  </div>
+
                   {/* Dirección + Mapa solo para Negocio Físico */}
                   {businessMode === 'physical' && (
                     <>
@@ -1614,102 +1754,179 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
           )}
 
           {/* ============================================================ */}
-          {/* PASO 2: CONFIGURACIONES DEL SISTEMA Y PREFERENCIAS            */}
+          {/* PASO 2: MONEDA PRINCIPAL, OTRAS MONEDAS E IMPUESTOS           */}
           {/* ============================================================ */}
           {step === 2 && (
-            <div className="space-y-6 animate-in fade-in duration-200">
-              <div className="bg-slate-950/50 p-4 sm:p-5 rounded-2xl border border-slate-800 space-y-4">
-                <div className="flex items-center gap-2 text-cyan-400 text-xs font-bold uppercase tracking-wider">
+            <div className="space-y-5 animate-in fade-in duration-200 text-xs">
+              {/* 1. Moneda Principal */}
+              <div className="bg-slate-950/50 p-4 sm:p-5 rounded-2xl border border-slate-800 space-y-3.5">
+                <div className="flex items-center gap-2 text-[#FF7315] font-bold uppercase tracking-wider">
                   <DollarSign className="w-4 h-4" />
-                  <span>1. Moneda, Tasa Cambiaria e Impuestos</span>
+                  <span>1. Moneda principal</span>
+                </div>
+                <p className="text-slate-400">
+                  Elige la moneda en la que manejas los precios de tus productos.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {ALL_CURRENCY_CODES.map((code) => {
+                    const meta = CURRENCIES[code];
+                    const active = baseCurrency === code;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        onClick={() => {
+                          setBaseCurrency(code);
+                          setCurrencySymbol(meta.symbol);
+                          setEnabledCurrencies((prev) => prev.filter((c) => c !== code));
+                          setRateInputs((prev) => ({
+                            USD: prev.USD && Number(prev.USD) > 1 ? prev.USD : code === 'COP' ? '4200' : '52',
+                            VES: prev.VES && Number(prev.VES) > 0 ? prev.VES : code === 'COP' ? '80' : '36.50',
+                            COP: prev.COP && Number(prev.COP) > 0 ? prev.COP : code === 'VES' ? '80' : '4200',
+                          }));
+                          clearFieldError('exchangeRate');
+                        }}
+                        className={`p-3 rounded-xl border text-left transition-all ${
+                          active
+                            ? 'bg-[#FF7315]/15 border-[#FF7315] text-slate-100'
+                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                        }`}
+                      >
+                        <div className="font-bold text-sm">{meta.name}</div>
+                        <div className="text-[11px] font-mono text-slate-400 mt-0.5">
+                          {meta.symbol} ({meta.code})
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 2. Otras monedas que recibes */}
+              <div data-field="exchangeRate" className="bg-slate-950/50 p-4 sm:p-5 rounded-2xl border border-slate-800 space-y-3.5">
+                <div>
+                  <div className="text-[#FF7315] font-bold uppercase tracking-wider">2. Otras monedas que recibes</div>
+                  <p className="text-slate-400 mt-0.5">
+                    Activa Bolívares o Pesos Colombianos si cobras en varias monedas.
+                  </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                  <div>
-                    <label className="block text-slate-400 font-semibold mb-1.5">Moneda Base de Facturación</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setCurrencySymbol('Bs.')}
-                        className={`p-2.5 rounded-xl border flex items-center justify-center gap-2 font-bold transition-all ${
-                          currencySymbol === 'Bs.' 
-                            ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50 shadow-sm' 
-                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                <div className="space-y-2.5">
+                  {ALL_CURRENCY_CODES.filter((c) => c !== baseCurrency).map((code) => {
+                    const meta = CURRENCIES[code];
+                    const isEnabled = enabledCurrencies.includes(code);
+                    const inv = isInverseOnboardingPair(baseCurrency, code);
+                    const label = inv
+                      ? `1 ${meta.short} equivale a`
+                      : `1 ${CURRENCIES[baseCurrency].short} equivale a`;
+                    const unit = inv ? CURRENCIES[baseCurrency].short : meta.short;
+
+                    return (
+                      <div
+                        key={code}
+                        className={`p-3.5 rounded-xl border transition-all ${
+                          isEnabled ? 'bg-slate-900 border-slate-700' : 'bg-slate-900/40 border-slate-800/70'
                         }`}
                       >
-                        <span>Bs. (Bolívares)</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setCurrencySymbol('$')}
-                        className={`p-2.5 rounded-xl border flex items-center justify-center gap-2 font-bold transition-all ${
-                          currencySymbol === '$' 
-                            ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/50 shadow-sm' 
-                            : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
-                        }`}
-                      >
-                        <span>$ (Dólares USD)</span>
-                      </button>
-                    </div>
-                  </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="font-bold text-slate-100">
+                            {meta.name} ({meta.short})
+                          </span>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={isEnabled}
+                            onClick={() =>
+                              setEnabledCurrencies((prev) =>
+                                prev.includes(code) ? prev.filter((c) => c !== code) : [...prev, code]
+                              )
+                            }
+                            className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
+                              isEnabled ? 'bg-[#FF7315]' : 'bg-slate-700'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                                isEnabled ? 'translate-x-6' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                        </div>
 
-                  <div>
-                    <label className="block text-slate-400 font-semibold mb-1.5">Tasa de Cambio Oficial (Bs. / USD)</label>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        step="0.01"
-                        value={exchangeRate}
-                        onChange={(e) => setExchangeRate(parseFloat(e.target.value) || 0)}
-                        className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 font-mono font-bold focus:outline-none focus:border-cyan-400"
-                      />
-                      <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-slate-500">BCV / Mercado</span>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-slate-400 font-semibold">Tasa IVA (%)</label>
-                      <label className="flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={enableTaxes}
-                          onChange={(e) => setEnableTaxes(e.target.checked)}
-                          className="rounded bg-slate-900 border-slate-700 text-cyan-500 focus:ring-0"
-                        />
-                        <span className="text-[11px] text-slate-300">Activar IVA</span>
-                      </label>
-                    </div>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        step="0.5"
-                        disabled={!enableTaxes}
-                        value={taxRate}
-                        onChange={(e) => setTaxRate(parseFloat(e.target.value) || 0)}
-                        className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 font-mono disabled:opacity-40 focus:outline-none focus:border-cyan-400"
-                      />
-                      <Percent className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2" />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-slate-400 font-semibold mb-1.5">Sincronización POS Automática</label>
-                    <div 
-                      onClick={() => setAutoSyncPos(!autoSyncPos)}
-                      className="p-2 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between cursor-pointer hover:border-slate-700 transition-all"
-                    >
-                      <div className="flex items-center gap-2">
-                        <RefreshCw className={`w-4 h-4 ${autoSyncPos ? 'text-emerald-400 animate-spin-slow' : 'text-slate-500'}`} />
-                        <span className="text-xs text-slate-300 font-medium">Auto-sincronizar ventas y arqueos</span>
+                        {isEnabled && (
+                          <div className="mt-3 pt-2.5 border-t border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <span className="text-slate-300">{label}</span>
+                            <div className="relative sm:w-48">
+                              <input
+                                type="number"
+                                step="any"
+                                min="0.0001"
+                                value={rateInputs[code]}
+                                onChange={(e) => {
+                                  const v = e.target.value;
+                                  setRateInputs((prev) => ({ ...prev, [code]: v }));
+                                  if (code === 'VES') setExchangeRate(parseFloat(v) || 0);
+                                  clearFieldError('exchangeRate');
+                                }}
+                                className="w-full bg-slate-950 border border-slate-700 rounded-xl pl-3 pr-12 py-2 font-mono font-bold text-slate-100 focus:outline-none focus:border-[#FF7315]"
+                              />
+                              <span className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 font-semibold">
+                                {unit}
+                              </span>
+                            </div>
+                          </div>
+                        )}
                       </div>
-                      <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                        autoSyncPos ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'
-                      }`}>
-                        {autoSyncPos ? 'ACTIVO' : 'PAUSADO'}
-                      </span>
-                    </div>
+                    );
+                  })}
+                </div>
+                {fieldErrors.exchangeRate && (
+                  <p className="text-[11px] text-rose-400">{fieldErrors.exchangeRate}</p>
+                )}
+              </div>
+
+              {/* 3. IVA */}
+              <div data-field="taxRate" className="bg-slate-950/50 p-4 sm:p-5 rounded-2xl border border-slate-800 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                <div>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className="text-slate-400 font-semibold">IVA (%)</label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={enableTaxes}
+                        onChange={(e) => setEnableTaxes(e.target.checked)}
+                        className="rounded bg-slate-900 border-slate-700 accent-[#FF7315]"
+                      />
+                      <span className="text-[11px] text-slate-300">Cobrar IVA</span>
+                    </label>
                   </div>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      step="0.5"
+                      disabled={!enableTaxes}
+                      value={taxRate}
+                      onChange={(e) => setTaxRate(parseFloat(e.target.value) || 0)}
+                      className="w-full bg-slate-900 border border-slate-700/80 rounded-xl px-3 py-2 text-slate-100 font-mono disabled:opacity-40 focus:outline-none focus:border-[#FF7315]"
+                    />
+                    <Percent className="w-3.5 h-3.5 text-slate-500 absolute right-3 top-1/2 -translate-y-1/2" />
+                  </div>
+                </div>
+
+                <div
+                  onClick={() => setAutoSyncPos(!autoSyncPos)}
+                  className="p-3 rounded-xl bg-slate-900 border border-slate-800 flex items-center justify-between cursor-pointer hover:border-slate-700 transition-all"
+                >
+                  <div className="flex items-center gap-2">
+                    <RefreshCw className={`w-4 h-4 ${autoSyncPos ? 'text-emerald-400' : 'text-slate-500'}`} />
+                    <span className="text-slate-300 font-medium">Actualizar cajas automáticamente</span>
+                  </div>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                    autoSyncPos ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-400'
+                  }`}>
+                    {autoSyncPos ? 'SÍ' : 'NO'}
+                  </span>
                 </div>
               </div>
 
@@ -1975,13 +2192,21 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
                       if (companyPhoneDigits && companyPhoneDigits.length !== 7) {
                         errs.companyPhone = 'Debe tener 7 dígitos.';
                       }
+                      if (!companyMunicipality.trim()) {
+                        errs.companyMunicipality = 'Indica el municipio.';
+                      }
                       if (businessMode === 'physical' && !companyAddress.trim()) {
                         errs.companyAddress = 'Ingresa la dirección del local.';
                       }
                     }
                     if (step === 2) {
-                      if (!exchangeRate || Number(exchangeRate) <= 0) {
-                        errs.exchangeRate = 'Ingresa una tasa mayor a 0.';
+                      for (const c of enabledCurrencies) {
+                        if (c === baseCurrency) continue;
+                        const val = parseFloat(rateInputs[c]);
+                        if (!Number.isFinite(val) || val <= 0) {
+                          errs.exchangeRate = `Ingresa una tasa mayor a 0 para ${CURRENCIES[c].name}.`;
+                          break;
+                        }
                       }
                       if (enableTaxes && (Number(taxRate) < 0 || Number(taxRate) > 100)) {
                         errs.taxRate = 'Debe estar entre 0% y 100%.';

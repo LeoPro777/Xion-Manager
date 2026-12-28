@@ -39,6 +39,7 @@ import {
 import { api, applySystemPreferences } from '../services/api';
 import { NotificationItem, Role, User } from '../types';
 import { TriakLogo } from '../components/TriakLogo';
+import { useCurrency, formatRateBadgeSummary } from '../utils/currency';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -59,6 +60,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
 }) => {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [exchangeRate, setExchangeRate] = useState<number>(0);
+  const currencyCtx = useCurrency();
   const [isSuspended, setIsSuspended] = useState<boolean>(false);
   const [showNotifDrawer, setShowNotifDrawer] = useState(false);
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -340,13 +342,17 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
           {/* Right Action Icons & Dropdowns */}
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
 
-            {/* 1. Tasa Cambiaria Oficial (Pill Minimalista) */}
-            <div className="flex items-center gap-1.5 rounded-full bg-cyan-500/10 px-2.5 py-1 sm:px-3 sm:py-1.5 border border-cyan-500/20 whitespace-nowrap">
-              <span className="text-[11px] font-medium text-cyan-400/90 hidden xs:inline">BCV ·</span>
-              <span className="font-mono text-[11px] sm:text-xs font-semibold text-cyan-300">
-                {exchangeRate.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs
+            {/* 1. Resumen de Monedas / Tasas Activas (Clic abre Ajustes) */}
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              title="Configurar monedas y tasas"
+              className="flex items-center gap-1.5 rounded-full bg-[#FF7315]/10 hover:bg-[#FF7315]/20 px-2.5 py-1 sm:px-3 sm:py-1.5 border border-[#FF7315]/30 whitespace-nowrap transition-colors"
+            >
+              <span className="font-mono text-[11px] sm:text-xs font-semibold text-[#FF7315]">
+                {formatRateBadgeSummary(currencyCtx)}
               </span>
-            </div>
+            </button>
 
             {/* 3. Notificaciones Bell */}
             <button

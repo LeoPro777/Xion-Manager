@@ -38,8 +38,10 @@ import { api } from '../services/api';
 import { Branch, CashRegister, User, CashSessionSyncItem, PaymentMethod, CashRegisterPairingRequest, ProductInventory } from '../types';
 import { LocationMapPicker, MapMarkerItem } from '../components/LocationMapPicker';
 import { LocationPickerModal } from '../components/LocationPickerModal';
+import { useCurrency } from '../utils/currency';
 
 export const BranchesPage: React.FC = () => {
+  const { baseMeta, formatBase, formatSecondaries } = useCurrency();
   const [branches, setBranches] = useState<Branch[]>([]);
   const [cashRegisters, setCashRegisters] = useState<CashRegister[]>([]);
   const [availablePaymentMethods, setAvailablePaymentMethods] = useState<PaymentMethod[]>([]);
@@ -457,12 +459,13 @@ export const BranchesPage: React.FC = () => {
     const labels: string[] = [];
     const hasCashUsd = raw.some(c => c.toUpperCase() === 'CASH_USD' || c.toLowerCase() === 'efectivo_usd');
     const hasCashBs = raw.some(c => c.toUpperCase() === 'CASH_BS' || c.toLowerCase() === 'efectivo_bs' || c.toUpperCase() === 'CASH_VES');
-    if (hasCashUsd && hasCashBs) {
-      labels.push('Efectivo USD/Bs');
-    } else if (hasCashUsd) {
-      labels.push('Efectivo USD');
-    } else if (hasCashBs) {
-      labels.push('Efectivo Bs');
+    const hasCashCop = raw.some(c => c.toUpperCase() === 'CASH_COP' || c.toLowerCase() === 'efectivo_cop');
+    const cashParts: string[] = [];
+    if (hasCashUsd) cashParts.push('USD');
+    if (hasCashBs) cashParts.push('Bs');
+    if (hasCashCop) cashParts.push('COP');
+    if (cashParts.length > 0) {
+      labels.push(`Efectivo ${cashParts.join('/')}`);
     }
     const fallbackMap: Record<string, string> = {
       PAGO_MOVIL: 'Pago Móvil',
@@ -475,7 +478,7 @@ export const BranchesPage: React.FC = () => {
     };
     for (const code of raw) {
       const upper = code.toUpperCase();
-      if (upper === 'CASH_USD' || upper === 'CASH_BS' || upper === 'CASH_VES' || upper === 'EFECTIVO_USD' || upper === 'EFECTIVO_BS') {
+      if (upper === 'CASH_USD' || upper === 'CASH_BS' || upper === 'CASH_VES' || upper === 'CASH_COP' || upper === 'EFECTIVO_USD' || upper === 'EFECTIVO_BS' || upper === 'EFECTIVO_COP') {
         continue;
       }
       const pm = availablePaymentMethods.find(p => p.code.toUpperCase() === upper);
@@ -574,11 +577,13 @@ export const BranchesPage: React.FC = () => {
             <div className="bg-slate-900 border border-slate-800/80 rounded-xl p-4 sm:p-5 space-y-1.5">
               <div className="text-xs text-slate-400">Ventas de hoy</div>
               <div className="text-2xl font-bold font-mono text-slate-100 tracking-tight">
-                ${detailSales.usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                {formatBase(detailSales.usd)}
               </div>
-              <div className="text-xs font-mono text-slate-500">
-                ≈ {detailSales.bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs
-              </div>
+              {formatSecondaries(detailSales.usd) && (
+                <div className="text-xs font-mono text-slate-500">
+                  ≈ {formatSecondaries(detailSales.usd)}
+                </div>
+              )}
             </div>
 
             <div className="bg-slate-900 border border-slate-800/80 rounded-xl p-4 sm:p-5 space-y-1.5">
@@ -715,11 +720,13 @@ export const BranchesPage: React.FC = () => {
                         <div className="pt-1">
                           <div className="text-xs text-slate-400">Efectivo en caja</div>
                           <div className="text-2xl font-bold font-mono text-slate-100 mt-1 tracking-tight">
-                            ${cashUsd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD
+                            {formatBase(cashUsd)} {baseMeta.short}
                           </div>
-                          <div className="text-xs font-mono text-slate-500 mt-0.5">
-                            ≈ {cashBs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs
-                          </div>
+                          {formatSecondaries(cashUsd) && (
+                            <div className="text-xs font-mono text-slate-500 mt-0.5">
+                              ≈ {formatSecondaries(cashUsd)}
+                            </div>
+                          )}
                         </div>
 
                         {/* Payment Method Pills */}
@@ -813,10 +820,13 @@ export const BranchesPage: React.FC = () => {
                             <td className="py-3 px-4 font-medium text-slate-100">{item.name}</td>
                             <td className="py-3 px-4 font-mono text-slate-400">{item.sku || '—'}</td>
                             <td className="py-3 px-4 font-mono text-slate-400 text-right">
-                              ${(item.cost_price || 0).toFixed(2)}
+                              {formatBase(item.cost_price || 0)}
                             </td>
                             <td className="py-3 px-4 font-mono text-slate-100 text-right">
-                              ${(item.sale_price || 0).toFixed(2)}
+                              <div>{formatBase(item.sale_price || 0)}</div>
+                              {formatSecondaries(item.sale_price || 0) && (
+                                <div className="text-[10px] text-slate-500">{formatSecondaries(item.sale_price || 0)}</div>
+                              )}
                             </td>
                             <td className="py-3 px-4 font-mono text-right font-semibold text-slate-100">
                               {item.current_stock ?? 0} {item.unit_measure || 'UND'}
@@ -1155,13 +1165,15 @@ export const BranchesPage: React.FC = () => {
                   <div className="flex items-end justify-between gap-2 pt-1">
                     <div>
                       <div className="text-[10px] text-slate-500">Ventas hoy</div>
-                      <div className="flex items-baseline gap-1.5 mt-0.5">
+                      <div className="flex flex-wrap items-baseline gap-1.5 mt-0.5">
                         <span className="text-sm font-bold font-mono text-slate-100">
-                          ${salesInfo.usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          {formatBase(salesInfo.usd)}
                         </span>
-                        <span className="text-[11px] font-mono text-slate-500">
-                          (≈ {salesInfo.bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs)
-                        </span>
+                        {formatSecondaries(salesInfo.usd) && (
+                          <span className="text-[11px] font-mono text-slate-500">
+                            (≈ {formatSecondaries(salesInfo.usd)})
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -1351,7 +1363,8 @@ export const BranchesPage: React.FC = () => {
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-500 font-mono truncate">
-                        HW: {reg.hardware_uuid || 'Sin vincular'} · Ventas hoy: ${(reg.today_sales_total || 0).toFixed(2)}
+                        Ventas hoy: {formatBase(reg.today_sales_total || 0)}
+                        {formatSecondaries(reg.today_sales_total || 0) ? ` (≈ ${formatSecondaries(reg.today_sales_total || 0)})` : ''}
                       </div>
                     </div>
 
@@ -1777,9 +1790,9 @@ export const BranchesPage: React.FC = () => {
                       </div>
 
                       <div className="text-right font-mono shrink-0">
-                        <div className="font-bold text-slate-100">${(s.declared_cash ?? s.calculated_cash ?? s.initial_cash ?? 0).toFixed(2)}</div>
+                        <div className="font-bold text-slate-100">{formatBase(s.declared_cash ?? s.calculated_cash ?? s.initial_cash ?? 0)}</div>
                         <div className={`text-[10px] font-bold ${(s.difference ?? 0) === 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                          {(s.difference ?? 0) === 0 ? '✓ Sin descuadre' : `Dif: $${(s.difference ?? 0).toFixed(2)}`}
+                          {(s.difference ?? 0) === 0 ? '✓ Sin descuadre' : `Dif: ${formatBase(s.difference ?? 0)}`}
                         </div>
                       </div>
                     </div>

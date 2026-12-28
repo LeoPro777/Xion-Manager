@@ -57,11 +57,16 @@ export const PaymentMethodsPage: React.FC = () => {
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
 
-  // Cash Denominations (USD / VES) State
-  const DEFAULT_DENOMS = { USD: [1, 2, 5, 10, 20, 50, 100], VES: [5, 10, 20, 50, 100, 200, 500] };
-  const [cashDenoms, setCashDenoms] = useState<{ USD: number[]; VES: number[] }>(DEFAULT_DENOMS);
+  // Cash Denominations (USD / VES / COP) State
+  const DEFAULT_DENOMS = {
+    USD: [1, 2, 5, 10, 20, 50, 100],
+    VES: [5, 10, 20, 50, 100, 200, 500],
+    COP: [2000, 5000, 10000, 20000, 50000, 100000]
+  };
+  const [cashDenoms, setCashDenoms] = useState<{ USD: number[]; VES: number[]; COP: number[] }>(DEFAULT_DENOMS);
   const [newUsdBill, setNewUsdBill] = useState<string>('');
   const [newVesBill, setNewVesBill] = useState<string>('');
+  const [newCopBill, setNewCopBill] = useState<string>('');
   const [isSavingDenoms, setIsSavingDenoms] = useState<boolean>(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -82,24 +87,25 @@ export const PaymentMethodsPage: React.FC = () => {
     }
   };
 
-  const handleAddBill = (currency: 'USD' | 'VES') => {
-    const raw = currency === 'USD' ? newUsdBill : newVesBill;
+  const handleAddBill = (currency: 'USD' | 'VES' | 'COP') => {
+    const raw = currency === 'USD' ? newUsdBill : currency === 'VES' ? newVesBill : newCopBill;
     const val = parseInt(raw, 10);
     if (!Number.isInteger(val) || val <= 0) {
       showNotification('Ingresa un valor entero positivo mayor a 0.', 'error');
       return;
     }
     if (cashDenoms[currency].includes(val)) {
-      showNotification(`El billete ${currency === 'USD' ? `$${val}` : `Bs ${val}`} ya existe.`, 'error');
+      showNotification(`Ese billete ya existe en ${currency}.`, 'error');
       return;
     }
     const nextList = [...cashDenoms[currency], val].sort((a, b) => a - b);
     setCashDenoms({ ...cashDenoms, [currency]: nextList });
     if (currency === 'USD') setNewUsdBill('');
-    else setNewVesBill('');
+    else if (currency === 'VES') setNewVesBill('');
+    else setNewCopBill('');
   };
 
-  const handleRemoveBill = (currency: 'USD' | 'VES', val: number) => {
+  const handleRemoveBill = (currency: 'USD' | 'VES' | 'COP', val: number) => {
     if (cashDenoms[currency].length <= 1) {
       showNotification(`Debe mantenerse al menos 1 billete activo en ${currency}.`, 'error');
       return;
@@ -111,8 +117,12 @@ export const PaymentMethodsPage: React.FC = () => {
   };
 
   const handleResetBills = () => {
-    setCashDenoms({ USD: [...DEFAULT_DENOMS.USD], VES: [...DEFAULT_DENOMS.VES] });
-    showNotification('Denominaciones restablecidas. Haz clic en "Guardar Billetes" para aplicar.', 'success');
+    setCashDenoms({
+      USD: [...DEFAULT_DENOMS.USD],
+      VES: [...DEFAULT_DENOMS.VES],
+      COP: [...DEFAULT_DENOMS.COP]
+    });
+    showNotification('Billetes restablecidos. Pulsa "Guardar Billetes" para aplicar.', 'success');
   };
 
   const handleSaveBills = async () => {
@@ -408,7 +418,7 @@ export const PaymentMethodsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {/* Columna USD */}
           <div className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800 space-y-3">
             <div className="flex items-center justify-between">
@@ -511,6 +521,60 @@ export const PaymentMethodsPage: React.FC = () => {
                 type="button"
                 onClick={() => handleAddBill('VES')}
                 className="px-3 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-400 border border-cyan-500/30 text-xs font-bold transition-all"
+              >
+                Agregar
+              </button>
+            </div>
+          </div>
+
+          {/* Columna COP */}
+          <div className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-800 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
+                <Coins className="w-4 h-4 text-amber-400" />
+                Efectivo en Pesos (COP)
+              </span>
+              <span className="px-2 py-0.5 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-400 font-mono text-[11px] font-bold">
+                Mín: {Math.min(...(cashDenoms.COP || [2000])).toLocaleString('es-CO')} COP
+              </span>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              {(cashDenoms.COP || []).map(bill => (
+                <span
+                  key={`cop-${bill}`}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-800 border border-slate-700 text-slate-100 font-mono text-xs font-bold"
+                >
+                  <span>{bill.toLocaleString('es-CO')}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveBill('COP', bill)}
+                    disabled={(cashDenoms.COP || []).length <= 1}
+                    className="text-slate-400 hover:text-rose-400 disabled:opacity-30 transition-colors"
+                    title="Eliminar billete"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                type="number"
+                step="1"
+                min="1"
+                value={newCopBill}
+                onKeyDown={blockNonIntegerKeys}
+                onChange={e => setNewCopBill(e.target.value.replace(/[^0-9]/g, ''))}
+                onKeyUp={e => { if (e.key === 'Enter') handleAddBill('COP'); }}
+                placeholder="Ej: 1000"
+                className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-xs text-slate-100 font-mono focus:outline-none focus:border-amber-500"
+              />
+              <button
+                type="button"
+                onClick={() => handleAddBill('COP')}
+                className="px-3 py-1.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-400 border border-amber-500/30 text-xs font-bold transition-all"
               >
                 Agregar
               </button>
@@ -622,6 +686,7 @@ export const PaymentMethodsPage: React.FC = () => {
               <option value="ALL">Todas las Monedas</option>
               <option value="VES">Bolívares (VES)</option>
               <option value="USD">Dólares (USD)</option>
+              <option value="COP">Pesos Colombianos (COP)</option>
             </select>
 
             {/* Type Filter */}

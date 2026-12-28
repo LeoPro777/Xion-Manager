@@ -378,11 +378,15 @@ export const api = {
     const parsed: SystemSettings = {
       id: data.id,
       business_id: data.business_id,
+      base_currency: data.base_currency || 'USD',
+      enabled_currencies: Array.isArray(data.enabled_currencies) ? data.enabled_currencies : ['VES'],
+      exchange_rates: data.exchange_rates || { USD: 1, VES: Number(data.current_exchange_rate_bs || 36.5), COP: 4200 },
       current_exchange_rate_bs: Number(data.current_exchange_rate_bs),
       tax_rate: Number(data.tax_rate ?? 16.0),
       enable_taxes: Boolean(data.enable_taxes),
       auto_sync_pos: Boolean(data.auto_sync_pos),
-      currency_symbol: data.currency_symbol || 'Bs.',
+      currency_symbol: data.currency_symbol || '$',
+      cash_denominations: data.cash_denominations,
       updated_at: data.updated_at || new Date().toISOString()
     };
     if (typeof window !== 'undefined') {
@@ -392,16 +396,20 @@ export const api = {
   },
 
   async updateExchangeRate(rateData: Partial<SystemSettings>): Promise<SystemSettings> {
-    const rateVal = Number(rateData.current_exchange_rate_bs);
-    if (!Number.isFinite(rateVal) || rateVal <= 0) {
-      throw new Error('La tasa cambiaria debe ser un número mayor a 0.');
-    }
-    const payload = {
+    const baseCurr = rateData.base_currency || 'USD';
+    const ratesMap = rateData.exchange_rates || {};
+    const bsRateCandidate = Number(ratesMap.VES ?? rateData.current_exchange_rate_bs ?? 36.5);
+    const rateVal = Number.isFinite(bsRateCandidate) && bsRateCandidate > 0 ? bsRateCandidate : 1;
+
+    const payload: Record<string, any> = {
+      base_currency: baseCurr,
+      enabled_currencies: rateData.enabled_currencies,
+      exchange_rates: rateData.exchange_rates,
       current_exchange_rate_bs: rateVal,
       tax_rate: Number(rateData.tax_rate ?? 16.0),
       enable_taxes: rateData.enable_taxes ?? true,
       auto_sync_pos: rateData.auto_sync_pos ?? true,
-      currency_symbol: rateData.currency_symbol ?? 'Bs.'
+      ...(rateData.currency_symbol ? { currency_symbol: rateData.currency_symbol } : {}),
     };
 
     const res = await authFetch('/api/v1/settings/exchange-rate', {
@@ -411,18 +419,22 @@ export const api = {
     });
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(err?.detail || `Error al actualizar la tasa cambiaria (${res.status})`);
+      throw new Error(err?.detail || `No se pudieron guardar las monedas (${res.status})`);
     }
 
     const data = await res.json();
     const updated: SystemSettings = {
       id: data.id,
       business_id: data.business_id,
+      base_currency: data.base_currency || baseCurr,
+      enabled_currencies: Array.isArray(data.enabled_currencies) ? data.enabled_currencies : (rateData.enabled_currencies || ['VES']),
+      exchange_rates: data.exchange_rates || rateData.exchange_rates || { USD: 1, VES: Number(data.current_exchange_rate_bs), COP: 4200 },
       current_exchange_rate_bs: Number(data.current_exchange_rate_bs),
       tax_rate: Number(data.tax_rate ?? payload.tax_rate),
       enable_taxes: Boolean(data.enable_taxes),
       auto_sync_pos: Boolean(data.auto_sync_pos),
-      currency_symbol: data.currency_symbol || payload.currency_symbol,
+      currency_symbol: data.currency_symbol || '$',
+      cash_denominations: data.cash_denominations,
       updated_at: data.updated_at || new Date().toISOString()
     };
     if (typeof window !== 'undefined') {
@@ -432,8 +444,12 @@ export const api = {
     return updated;
   },
 
-  async getCashDenominations(): Promise<{ USD: number[]; VES: number[] }> {
-    const defaults = { USD: [1, 2, 5, 10, 20, 50, 100], VES: [5, 10, 20, 50, 100, 200, 500] };
+  async getCashDenominations(): Promise<{ USD: number[]; VES: number[]; COP: number[] }> {
+    const defaults = {
+      USD: [1, 2, 5, 10, 20, 50, 100],
+      VES: [5, 10, 20, 50, 100, 200, 500],
+      COP: [2000, 5000, 10000, 20000, 50000, 100000]
+    };
     try {
       const res = await authFetch('/api/v1/settings/cash-denominations', {
         headers: authHeaders()
@@ -442,7 +458,11 @@ export const api = {
         const data = await res.json();
         const denoms = data.cash_denominations || data;
         if (Array.isArray(denoms?.USD) && Array.isArray(denoms?.VES)) {
-          return { USD: denoms.USD, VES: denoms.VES };
+          return {
+            USD: denoms.USD,
+            VES: denoms.VES,
+            COP: Array.isArray(denoms?.COP) && denoms.COP.length > 0 ? denoms.COP : defaults.COP
+          };
         }
       }
     } catch {
@@ -451,7 +471,7 @@ export const api = {
     return defaults;
   },
 
-  async updateCashDenominations(denoms: { USD: number[]; VES: number[] }): Promise<{ USD: number[]; VES: number[] }> {
+  async updateCashDenominations(denoms: { USD: number[]; VES: number[]; COP?: number[] }): Promise<{ USD: number[]; VES: number[]; COP: number[] }> {
     const res = await authFetch('/api/v1/settings/cash-denominations', {
       method: 'PUT',
       headers: authHeaders({ 'Content-Type': 'application/json' }),
@@ -462,9 +482,11 @@ export const api = {
       throw new Error(err?.detail || `Error al guardar billetes (${res.status})`);
     }
     const data = await res.json();
+    const defaultCop = [2000, 5000, 10000, 20000, 50000, 100000];
     return {
       USD: data.USD || data.cash_denominations?.USD || denoms.USD,
-      VES: data.VES || data.cash_denominations?.VES || denoms.VES
+      VES: data.VES || data.cash_denominations?.VES || denoms.VES,
+      COP: data.COP || data.cash_denominations?.COP || denoms.COP || defaultCop
     };
   },
 
@@ -728,6 +750,8 @@ export const api = {
     localStorage.removeItem('xion_access_token');
     localStorage.removeItem('xion_user');
     localStorage.removeItem('xion_user_preferences');
+    localStorage.removeItem('xion_cached_settings');
+    localStorage.removeItem('triak_currency_state');
     mockInventory = [];
     mockSuppliers = [];
     mockPurchases = [];

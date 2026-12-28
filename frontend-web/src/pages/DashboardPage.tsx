@@ -13,12 +13,7 @@ import {
 import { api } from '../services/api';
 import { DashboardMetrics, Branch, CashRegister, DashboardTrendPoint } from '../types';
 import { LocationMapPicker, MapMarkerItem } from '../components/LocationMapPicker';
-
-const formatUSD = (val: number) =>
-  `$${Number(val || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-const formatBs = (val: number) =>
-  `${Number(val || 0).toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs`;
+import { useCurrency } from '../utils/currency';
 
 const getBranchInitials = (name: string) => {
   const words = (name || 'SU').replace(/[^a-zA-Z0-9\s]/g, '').trim().split(/\s+/);
@@ -27,6 +22,7 @@ const getBranchInitials = (name: string) => {
 };
 
 export const DashboardPage: React.FC = () => {
+  const { formatBase, formatSecondaries } = useCurrency();
   const [metrics, setMetrics] = useState<DashboardMetrics | null>(null);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [cashRegisters, setCashRegisters] = useState<CashRegister[]>([]);
@@ -108,7 +104,8 @@ export const DashboardPage: React.FC = () => {
 
   const salesChangePct = Number(metrics.sales_change_pct || 0);
   const salesChangeSign = salesChangePct > 0 ? '+' : '';
-  const salesTodayBs = Number(metrics.total_sales_bs ?? (metrics.total_sales * (metrics.exchange_rate || 0)));
+  const salesTodaySecondaries = formatSecondaries(metrics.total_sales);
+  const monthSecondaries = formatSecondaries(metrics.gross_income);
 
   return (
     <div className="space-y-5">
@@ -141,10 +138,10 @@ export const DashboardPage: React.FC = () => {
           <span className="text-xs font-medium text-slate-400">Ventas de hoy</span>
           <div className="mt-2.5">
             <div className="text-2xl font-bold text-slate-100 tracking-tight font-mono">
-              {formatUSD(metrics.total_sales)}
+              {formatBase(metrics.total_sales)}
             </div>
             <p className="text-[11px] text-slate-500 mt-1.5 truncate">
-              ≈ {formatBs(salesTodayBs)} ·{' '}
+              {salesTodaySecondaries ? `≈ ${salesTodaySecondaries} · ` : ''}
               <span className={salesChangePct > 0 ? 'text-emerald-400' : salesChangePct < 0 ? 'text-rose-400' : 'text-slate-400'}>
                 {salesChangeSign}{salesChangePct}% vs. ayer
               </span>
@@ -157,12 +154,14 @@ export const DashboardPage: React.FC = () => {
           <span className="text-xs font-medium text-slate-400">Acumulado del mes</span>
           <div className="mt-2.5">
             <div className="text-2xl font-bold text-slate-100 tracking-tight font-mono">
-              {formatUSD(metrics.gross_income)}
+              {formatBase(metrics.gross_income)}
             </div>
             <p className="text-[11px] text-slate-500 mt-1.5 truncate">
-              {metrics.month_transaction_count && metrics.month_transaction_count > 0
-                ? `${metrics.month_transaction_count} ventas en el mes`
-                : 'Meta mensual: —'}
+              {monthSecondaries
+                ? `≈ ${monthSecondaries}`
+                : metrics.month_transaction_count && metrics.month_transaction_count > 0
+                  ? `${metrics.month_transaction_count} ventas en el mes`
+                  : 'Meta mensual: —'}
             </p>
           </div>
         </div>
@@ -175,7 +174,7 @@ export const DashboardPage: React.FC = () => {
               {metrics.transaction_count}
             </div>
             <p className="text-[11px] text-slate-500 mt-1.5 truncate">
-              Ticket promedio: {formatUSD(metrics.avg_ticket_usd || 0)}
+              Ticket promedio: {formatBase(metrics.avg_ticket_usd || 0)}
             </p>
           </div>
         </div>
@@ -292,11 +291,13 @@ export const DashboardPage: React.FC = () => {
 
                       <td className="py-3.5 px-4">
                         <div className="font-mono font-semibold text-slate-100">
-                          {formatUSD(b.today_sales_usd)}
+                          {formatBase(b.today_sales_usd)}
                         </div>
-                        <div className="font-mono text-[10px] text-slate-500">
-                          ≈ {formatBs(b.today_sales_bs)}
-                        </div>
+                        {formatSecondaries(b.today_sales_usd) && (
+                          <div className="font-mono text-[10px] text-slate-500">
+                            ≈ {formatSecondaries(b.today_sales_usd)}
+                          </div>
+                        )}
                       </td>
 
                       <td className="py-3.5 px-4">
@@ -342,7 +343,8 @@ export const DashboardPage: React.FC = () => {
             </h3>
             {hoveredPoint && (
               <p className="text-[11px] text-cyan-400 font-mono mt-0.5">
-                {hoveredPoint.label}: {formatUSD(hoveredPoint.total_usd)} ({formatBs(hoveredPoint.total_bs)}) · {hoveredPoint.transactions} ventas
+                {hoveredPoint.label}: {formatBase(hoveredPoint.total_usd)}
+                {formatSecondaries(hoveredPoint.total_usd) ? ` (${formatSecondaries(hoveredPoint.total_usd)})` : ''} · {hoveredPoint.transactions} ventas
               </p>
             )}
           </div>

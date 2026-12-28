@@ -5,14 +5,20 @@ export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 export type BillingCycle = 'MONTHLY' | 'SEMIANNUAL' | 'ANNUAL';
 export type TrafficLightStatus = 'ACTIVE' | 'EXPIRING_SOON' | 'GRACE_PERIOD' | 'SUSPENDED';
 
+export type CurrencyCode = 'USD' | 'VES' | 'COP';
+
 export interface SystemSettings {
   id: string;
   business_id: string;
+  base_currency?: CurrencyCode;
+  enabled_currencies?: CurrencyCode[];
+  exchange_rates?: Record<string, number>;
   current_exchange_rate_bs: number;
   tax_rate: number;
   enable_taxes: boolean;
   auto_sync_pos: boolean;
   currency_symbol: string;
+  cash_denominations?: Record<string, number[]>;
   updated_at: string;
 }
 
@@ -581,7 +587,14 @@ export interface ClientReceivableLedgerItem {
   created_at: string;
 }
 
-export type PriceDisplayMode = 'USD_ONLY' | 'VES_ONLY' | 'BOTH' | 'HIDDEN';
+export type PriceDisplayMode =
+  | 'USD_ONLY'
+  | 'VES_ONLY'
+  | 'COP_ONLY'
+  | 'BASE_ONLY'
+  | 'BOTH'
+  | 'ALL'
+  | 'HIDDEN';
 
 export interface CatalogConfig {
   id: string | null;
@@ -608,8 +621,12 @@ export interface PublicCatalogProduct {
   category: string;
   unit_measure: string;
   in_stock: boolean;
+  base_currency?: CurrencyCode;
+  base_price?: number | null;
+  prices?: Record<string, number>;
   price_usd: number | null;
   price_bs: number | null;
+  price_cop?: number | null;
   image_thumb_url: string | null;
   image_medium_url: string | null;
 }
@@ -621,6 +638,9 @@ export interface PublicCatalogResponse {
     description: string;
     whatsapp_number: string | null;
     price_display_mode: PriceDisplayMode;
+    base_currency?: CurrencyCode;
+    enabled_currencies?: CurrencyCode[];
+    exchange_rates?: Record<string, number> | null;
     exchange_rate: number | null;
     generated_at: string;
   };

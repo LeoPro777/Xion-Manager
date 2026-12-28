@@ -10,7 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import { fetchPublicCatalog } from '../services/api';
-import { PublicCatalogProduct, PublicCatalogResponse } from '../types';
+import { CurrencyCode, PublicCatalogProduct, PublicCatalogResponse } from '../types';
+import { formatCurrencyValue } from '../utils/currency';
 
 interface PublicCatalogPageProps {
   slug: string;
@@ -72,18 +73,31 @@ export const PublicCatalogPage: React.FC<PublicCatalogPageProps> = ({ slug }) =>
     return () => controller.abort();
   }, [slug, debouncedQuery, selectedCategory, page]);
 
+  const getVisiblePriceEntries = (product: PublicCatalogProduct): Array<{ code: CurrencyCode; formatted: string }> => {
+    const mode = data?.catalog?.price_display_mode || 'ALL';
+    if (mode === 'HIDDEN') return [];
+
+    const baseCode: CurrencyCode = (product.base_currency || data?.catalog?.base_currency || 'USD') as CurrencyCode;
+    const rawMap: Partial<Record<CurrencyCode, number>> = { ...(product.prices || {}) };
+    if (rawMap.USD === undefined && product.price_usd !== null && product.price_usd !== undefined) rawMap.USD = product.price_usd;
+    if (rawMap.VES === undefined && product.price_bs !== null && product.price_bs !== undefined) rawMap.VES = product.price_bs;
+    if (rawMap.COP === undefined && product.price_cop !== null && product.price_cop !== undefined) rawMap.COP = product.price_cop;
+
+    const orderedCodes: CurrencyCode[] = [
+      baseCode,
+      ...(['USD', 'VES', 'COP'] as CurrencyCode[]).filter((c) => c !== baseCode),
+    ];
+
+    return orderedCodes
+      .filter((c) => rawMap[c] !== undefined && rawMap[c] !== null)
+      .map((c) => ({ code: c, formatted: formatCurrencyValue(Number(rawMap[c]), c) }));
+  };
+
   const buildWhatsappHref = (product: PublicCatalogProduct): string | null => {
     const wa = data?.catalog?.whatsapp_number;
     if (!wa) return null;
-    const mode = data?.catalog?.price_display_mode || 'BOTH';
-    const priceParts: string[] = [];
-    if ((mode === 'USD_ONLY' || mode === 'BOTH') && product.price_usd !== null) {
-      priceParts.push(`$${product.price_usd.toFixed(2)}`);
-    }
-    if ((mode === 'VES_ONLY' || mode === 'BOTH') && product.price_bs !== null) {
-      priceParts.push(`${product.price_bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs`);
-    }
-    const priceText = priceParts.length > 0 ? ` (${priceParts.join(' / ')})` : '';
+    const entries = getVisiblePriceEntries(product);
+    const priceText = entries.length > 0 ? ` (${entries.map((e) => e.formatted).join(' / ')})` : '';
     const text = `Hola, me interesa consultar disponibilidad de: ${product.name}${priceText}.`;
     return `https://wa.me/${wa}?text=${encodeURIComponent(text)}`;
   };
@@ -281,28 +295,25 @@ export const PublicCatalogPage: React.FC<PublicCatalogPageProps> = ({ slug }) =>
 
                         {/* Price Display */}
                         <div className="pt-1">
-                          {mode === 'HIDDEN' ? (
-                            <span className="text-xs font-medium text-cyan-400">Consultar precio</span>
-                          ) : (
-                            <div className="space-y-0.5">
-                              {(mode === 'USD_ONLY' || mode === 'BOTH') && product.price_usd !== null && (
+                          {(() => {
+                            const entries = getVisiblePriceEntries(product);
+                            if (mode === 'HIDDEN' || entries.length === 0) {
+                              return <span className="text-xs font-medium text-cyan-400">Consultar precio</span>;
+                            }
+                            const [primary, ...secondaries] = entries;
+                            return (
+                              <div className="space-y-0.5">
                                 <div className="text-sm sm:text-base font-bold font-mono text-slate-100">
-                                  ${product.price_usd.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                                  {primary.formatted}
                                 </div>
-                              )}
-                              {(mode === 'VES_ONLY' || mode === 'BOTH') && product.price_bs !== null && (
-                                <div
-                                  className={
-                                    mode === 'VES_ONLY'
-                                      ? 'text-sm sm:text-base font-bold font-mono text-slate-100'
-                                      : 'text-[11px] font-mono text-slate-400'
-                                  }
-                                >
-                                  {product.price_bs.toLocaleString('es-VE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Bs
-                                </div>
-                              )}
-                            </div>
-                          )}
+                                {secondaries.map((sec) => (
+                                  <div key={sec.code} className="text-[11px] font-mono text-slate-400">
+                                    {sec.formatted}
+                                  </div>
+                                ))}
+                              </div>
+                            );
+                          })()}
                         </div>
                       </div>
                     </div>

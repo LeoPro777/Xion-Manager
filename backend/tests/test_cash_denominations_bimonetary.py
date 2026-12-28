@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, Asyn
 from fastapi import FastAPI
 
 from app.core.database import Base, get_db
+from app.core.security import create_access_token
 from app.api.v1.api_router import api_router, xion_pay_state
 from app.models.entities import Business, Branch, Product, SalePayment, CashSession
 
@@ -67,8 +68,9 @@ async def _run_bimonetary_tests():
         ))
         await db.commit()
 
+    token = create_access_token({"sub": "bm-owner@xion.com", "business_id": biz_id, "role": "OWNER"})
     transport = ASGITransport(app=app)
-    headers = {"X-Business-Id": biz_id}
+    headers = {"X-Business-Id": biz_id, "Authorization": f"Bearer {token}"}
 
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         # 1. Validación 422 en PUT /settings/cash-denominations (vacío, <= 0, duplicados)
@@ -86,14 +88,19 @@ async def _run_bimonetary_tests():
         assert r_put.json()["USD"] == [5, 10, 20, 50, 100]
         assert r_put.json()["VES"] == [10, 20, 50, 100, 200, 500]
 
-        # 3. Bootstrap y Delta deben devolver cash_denominations en la raíz
+        # 3. Bootstrap y Delta deben devolver cash_denominations en la raíz (incluyendo COP por defecto)
+        expected_denoms = {
+            "USD": [5, 10, 20, 50, 100],
+            "VES": [10, 20, 50, 100, 200, 500],
+            "COP": [2000, 5000, 10000, 20000, 50000, 100000],
+        }
         r_boot = await client.get("/api/v1/pos/sync/bootstrap", headers=headers)
         assert r_boot.status_code == 200
-        assert r_boot.json()["cash_denominations"] == {"USD": [5, 10, 20, 50, 100], "VES": [10, 20, 50, 100, 200, 500]}
+        assert r_boot.json()["cash_denominations"] == expected_denoms
 
         r_delta = await client.get(f"/api/v1/pos/sync/delta?branch_id={branch_id}", headers=headers)
         assert r_delta.status_code == 200
-        assert r_delta.json()["cash_denominations"] == {"USD": [5, 10, 20, 50, 100], "VES": [10, 20, 50, 100, 200, 500]}
+        assert r_delta.json()["cash_denominations"] == expected_denoms
 
         # 4. Push de venta con vuelto bimonetario y seriales de billetes >= $50
         r_push = await client.post("/api/v1/pos/sync/push", headers=headers, json={
@@ -159,7 +166,7 @@ async def _run_bimonetary_tests():
             assert cs.cash_count_details == {"USD": {"50": 2, "20": 2, "5": 1}, "VES": {"500": 5}}
 
         # 6. Regla GCD en POST /api/v1/sales (USD = [5,10,20,50,100] -> gcd=5)
-        r_sale_bad = await client.post("/api/v1/sales", json={
+        r_sale_bad = await client.post("/api/v1/sales", headers=headers, json={
             "branch_id": branch_id,
             "subtotal_usd": 7.0,
             "total_amount_usd": 7.0,
@@ -169,7 +176,7 @@ async def _run_bimonetary_tests():
         })
         assert r_sale_bad.status_code == 422, f"Debió rechazar $7 con gcd=5, dio {r_sale_bad.status_code}"
 
-        r_sale_ok = await client.post("/api/v1/sales", json={
+        r_sale_ok = await client.post("/api/v1/sales", headers=headers, json={
             "branch_id": branch_id,
             "subtotal_usd": 10.0,
             "total_amount_usd": 10.0,
@@ -183,7 +190,7 @@ async def _run_bimonetary_tests():
         r_pc = await client.get("/api/v1/pos/sync/payment-config", headers=headers)
         assert r_pc.status_code == 200, r_pc.text
         pc_data = r_pc.json()
-        assert pc_data["cash_denominations"] == {"USD": [5, 10, 20, 50, 100], "VES": [10, 20, 50, 100, 200, 500]}
+        assert pc_data["cash_denominations"] == expected_denoms
         assert pc_data["cash_rules"]["USD"] == {"min_bill": 5, "gcd": 5}
         assert pc_data["cash_rules"]["VES"] == {"min_bill": 10, "gcd": 10}
         assert isinstance(pc_data["payment_methods"], list) and len(pc_data["payment_methods"]) > 0

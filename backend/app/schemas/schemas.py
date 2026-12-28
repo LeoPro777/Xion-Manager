@@ -3,14 +3,26 @@ from pydantic import BaseModel, Field, ConfigDict, field_validator
 from typing import Optional, List, Dict, Any
 from datetime import datetime, date
 
+SUPPORTED_CURRENCIES = {"USD", "VES", "COP"}
+CURRENCY_SYMBOLS: Dict[str, str] = {
+    "USD": "$",
+    "VES": "Bs.",
+    "COP": "COP",
+}
+
 DEFAULT_CASH_DENOMINATIONS: Dict[str, List[int]] = {
     "USD": [1, 2, 5, 10, 20, 50, 100],
     "VES": [5, 10, 20, 50, 100, 200, 500],
+    "COP": [2000, 5000, 10000, 20000, 50000, 100000],
 }
 
 class CashDenominationsSchema(BaseModel):
     USD: List[int] = Field(..., min_length=1, description="Denominaciones enteras positivas en USD")
     VES: List[int] = Field(..., min_length=1, description="Denominaciones enteras positivas en VES")
+    COP: Optional[List[int]] = Field(
+        default_factory=lambda: [2000, 5000, 10000, 20000, 50000, 100000],
+        description="Denominaciones enteras positivas en COP"
+    )
 
     @field_validator("USD", "VES")
     @classmethod
@@ -28,24 +40,58 @@ class CashDenominationsSchema(BaseModel):
             cleaned.append(item)
         return sorted(cleaned)
 
+    @field_validator("COP")
+    @classmethod
+    def validate_cop_denominations(cls, v: Optional[List[int]]) -> List[int]:
+        if v is None:
+            return list(DEFAULT_CASH_DENOMINATIONS["COP"])
+        if len(v) == 0:
+            raise ValueError("Debe haber al menos una denominación para COP.")
+        cleaned: List[int] = []
+        seen = set()
+        for item in v:
+            if isinstance(item, bool) or not isinstance(item, int) or item <= 0:
+                raise ValueError("Todas las denominaciones deben ser enteros positivos (> 0).")
+            if item in seen:
+                raise ValueError(f"Denominación duplicada no permitida: {item}")
+            seen.add(item)
+            cleaned.append(item)
+        return sorted(cleaned)
+
 class SystemSettingsUpdate(BaseModel):
-    current_exchange_rate_bs: float = Field(..., gt=0, description="Tasa BCV/Oficial en Bs. por 1 USD")
+    base_currency: Optional[str] = Field("USD", description="Moneda base del negocio: USD | VES | COP")
+    enabled_currencies: Optional[List[str]] = Field(default=None, description="Monedas secundarias habilitadas")
+    exchange_rates: Optional[Dict[str, float]] = Field(default=None, description="Tasas respecto a 1 unidad de moneda base")
+    current_exchange_rate_bs: Optional[float] = Field(default=None, gt=0, description="Tasa en Bs.")
     tax_rate: float = Field(16.0, ge=0)
     enable_taxes: bool = True
     auto_sync_pos: bool = True
-    currency_symbol: str = "Bs."
+    currency_symbol: Optional[str] = None
     cash_denominations: Optional[CashDenominationsSchema] = None
+
+    @field_validator("base_currency")
+    @classmethod
+    def validate_base_curr(cls, v: Optional[str]) -> str:
+        code = (v or "USD").strip().upper()
+        if code not in SUPPORTED_CURRENCIES:
+            raise ValueError(f"Moneda base inválida '{v}'. Permitidas: USD, VES, COP.")
+        return code
 
 class SystemSettingsResponse(BaseModel):
     id: str
     business_id: str
+    base_currency: str = "USD"
+    enabled_currencies: List[str] = Field(default_factory=lambda: ["VES"])
+    exchange_rates: Dict[str, float] = Field(
+        default_factory=lambda: {"USD": 1.0, "VES": 36.50, "COP": 4200.0}
+    )
     current_exchange_rate_bs: float
     tax_rate: float
     enable_taxes: bool
     auto_sync_pos: bool
     currency_symbol: str
     cash_denominations: Dict[str, List[int]] = Field(
-        default_factory=lambda: {"USD": [1, 2, 5, 10, 20, 50, 100], "VES": [5, 10, 20, 50, 100, 200, 500]}
+        default_factory=lambda: dict(DEFAULT_CASH_DENOMINATIONS)
     )
     updated_at: datetime
 
@@ -659,6 +705,9 @@ class CompanyInfoSchema(BaseModel):
     phone: Optional[str] = None
     email: Optional[str] = None
     address: Optional[str] = None
+    country: Optional[str] = "Venezuela"
+    state: Optional[str] = "Zulia"
+    municipality: Optional[str] = "Maracaibo"
     latitude: Optional[float] = None
     longitude: Optional[float] = None
 
@@ -686,6 +735,9 @@ class OnboardingCompleteRequest(BaseModel):
     primary_company: CompanyInfoSchema
     additional_companies: Optional[List[CompanyInfoSchema]] = []
     currency_symbol: Optional[str] = "Bs."
+    base_currency: Optional[str] = "USD"
+    enabled_currencies: Optional[List[str]] = None
+    exchange_rates: Optional[Dict[str, float]] = None
     current_exchange_rate_bs: Optional[float] = 36.50
     tax_rate: Optional[float] = 16.00
     enable_taxes: Optional[bool] = True
@@ -992,7 +1044,10 @@ RESERVED_CATALOG_SLUGS = {
     "redoc", "health", "webhooks", "auth", "register",
 }
 
-ALLOWED_PRICE_DISPLAY_MODES = {"USD_ONLY", "VES_ONLY", "BOTH", "HIDDEN"}
+ALLOWED_PRICE_DISPLAY_MODES = {
+    "USD_ONLY", "VES_ONLY", "COP_ONLY",
+    "BASE_ONLY", "BOTH", "ALL", "HIDDEN"
+}
 
 
 class CatalogConfigUpsert(BaseModel):
@@ -1033,7 +1088,7 @@ class CatalogConfigUpsert(BaseModel):
     def validate_price_mode(cls, v: str) -> str:
         mode = (v or "BOTH").strip().upper()
         if mode not in ALLOWED_PRICE_DISPLAY_MODES:
-            raise ValueError(f"Modo de precio inválido '{v}'. Permitidos: USD_ONLY, VES_ONLY, BOTH, HIDDEN.")
+            raise ValueError(f"Modo de precio inválido '{v}'.")
         return mode
 
 
