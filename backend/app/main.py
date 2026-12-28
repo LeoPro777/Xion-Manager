@@ -244,6 +244,7 @@ async def on_startup():
                 "ALTER TABLE public.businesses ADD COLUMN IF NOT EXISTS municipality VARCHAR(80) DEFAULT 'Maracaibo';",
                 "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS base_currency VARCHAR(10) DEFAULT 'USD';",
                 "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS bs_rate_mode VARCHAR(20) DEFAULT 'MANUAL';",
+                "ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS last_reminder_sent_at TIMESTAMP WITHOUT TIME ZONE;",
                 """ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS enabled_currencies JSONB DEFAULT '["VES"]'::jsonb;""",
                 """ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS exchange_rates JSONB;""",
                 """UPDATE public.business_settings SET exchange_rates = jsonb_build_object('USD', 1.0, 'VES', COALESCE(current_exchange_rate_bs, 36.5)::numeric, 'COP', 4200.0) WHERE exchange_rates IS NULL;""",

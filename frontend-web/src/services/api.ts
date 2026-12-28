@@ -2751,6 +2751,22 @@ export const api = {
     };
   },
 
+  async recordClientPaymentReminder(clientId: string): Promise<{ last_reminder_sent_at: string }> {
+    try {
+      const res = await authFetch(`/api/v1/clients/${clientId}/payment-reminder`, {
+        method: 'POST',
+        headers: authHeaders(),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        return { last_reminder_sent_at: data.last_reminder_sent_at || new Date().toISOString() };
+      }
+    } catch {
+      // fallback local timestamp if offline
+    }
+    return { last_reminder_sent_at: new Date().toISOString() };
+  },
+
   async getMaxClientCreditLimit(): Promise<number> {
     try {
       const res = await authFetch('/api/v1/clients/config/credit-limit', { headers: authHeaders() });

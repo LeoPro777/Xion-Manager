@@ -579,6 +579,7 @@ export interface Client {
   credit_limit: number;
   credit_limit_usd: number;
   current_debt: number;
+  last_reminder_sent_at?: string | null;
   is_active: boolean;
   version?: number;
   is_synced?: boolean;

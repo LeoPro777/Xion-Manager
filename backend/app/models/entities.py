@@ -503,6 +503,7 @@ class Client(Base):
     identification_number: Mapped[str] = mapped_column(String(50), nullable=False, index=True)
     credit_limit_usd: Mapped[float] = mapped_column(Numeric(12, 2), default=0.0)
     current_debt: Mapped[float] = mapped_column(Numeric(12, 2), default=0.0)
+    last_reminder_sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     version: Mapped[int] = mapped_column(Integer, default=1)
     is_synced: Mapped[bool] = mapped_column(Boolean, default=False)

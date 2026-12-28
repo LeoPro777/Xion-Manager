@@ -903,6 +903,7 @@ class ClientResponse(BaseModel):
     credit_limit: float = 0.0
     credit_limit_usd: float = 0.0
     current_debt: float = 0.0
+    last_reminder_sent_at: Optional[str] = None
     is_active: bool = True
     created_at: Optional[str] = None
     updated_at: Optional[str] = None

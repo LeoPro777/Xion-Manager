@@ -8,6 +8,18 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { Client, ClientReceivableLedgerItem } from '../types';
+import {
+  sanitizeVenezuelanWhatsAppPhone,
+  buildFriendlyReminderUrl,
+  openWhatsAppUrl,
+  formatLastReminderLabel,
+} from '../utils/whatsappReminder';
+
+const WhatsAppIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+    <path d="M20.52 3.48A11.86 11.86 0 0 0 12.06 0C5.5 0 .16 5.34.16 11.9c0 2.1.55 4.15 1.59 5.95L0 24l6.33-1.66a11.86 11.86 0 0 0 5.73 1.46h.01c6.56 0 11.9-5.34 11.9-11.9 0-3.18-1.24-6.17-3.45-8.42ZM12.07 21.8h-.01a9.87 9.87 0 0 1-5.04-1.38l-.36-.21-3.76.99 1-3.66-.24-.38a9.88 9.88 0 0 1-1.51-5.26c0-5.46 4.44-9.9 9.91-9.9 2.65 0 5.14 1.03 7.01 2.91a9.84 9.84 0 0 1 2.9 7c0 5.46-4.44 9.89-9.9 9.89Zm5.43-7.41c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15-.2.3-.77.97-.94 1.17-.17.2-.35.22-.65.07-.3-.15-1.26-.46-2.4-1.48-.89-.79-1.49-1.77-1.66-2.07-.17-.3-.02-.46.13-.61.13-.13.3-.35.45-.52.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37-.27.3-1.04 1.02-1.04 2.48 0 1.46 1.07 2.88 1.22 3.08.15.2 2.1 3.21 5.08 4.5.71.31 1.26.49 1.69.63.71.23 1.36.2 1.87.12.57-.09 1.76-.72 2.01-1.41.25-.69.25-1.29.17-1.41-.07-.12-.27-.2-.57-.35Z" />
+  </svg>
+);
 
 export const ClientsPage: React.FC = () => {
   const [clients, setClients] = useState<Client[]>([]);
@@ -15,6 +27,9 @@ export const ClientsPage: React.FC = () => {
   const [search, setSearch] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE' | 'WITH_DEBT'>('ALL');
   const [maxGlobalCredit, setMaxGlobalCredit] = useState<number>(1000.0);
+  const [bcvUsdRate, setBcvUsdRate] = useState<number>(36.5);
+  const [businessName, setBusinessName] = useState<string>('nuestro comercio');
+  const [pagoMovilInfo, setPagoMovilInfo] = useState<string | null>(null);
   const [bannerMsg, setBannerMsg] = useState<{ text: string; type: 'success' | 'warning' | 'error' } | null>(null);
 
   // Modal: Registrar / Editar Cliente
@@ -48,17 +63,87 @@ export const ClientsPage: React.FC = () => {
   const loadData = async () => {
     setLoading(true);
     try {
-      const [list, maxLimit] = await Promise.all([
+      const [list, maxLimit, bcvInfo, sysSettings, catalogCfg, payMethods] = await Promise.all([
         api.getClients(),
-        api.getMaxClientCreditLimit()
+        api.getMaxClientCreditLimit(),
+        api.getBcvRates().catch(() => null),
+        api.getExchangeRate().catch(() => null),
+        api.getCatalogConfig().catch(() => null),
+        api.getPaymentMethods().catch(() => []),
       ]);
       setClients(list);
       setMaxGlobalCredit(maxLimit);
+
+      const resolvedBcv =
+        (bcvInfo && bcvInfo.usd_rate > 0 ? bcvInfo.usd_rate : null) ||
+        (sysSettings && sysSettings.current_exchange_rate_bs > 0 ? sysSettings.current_exchange_rate_bs : 36.5);
+      setBcvUsdRate(resolvedBcv);
+
+      const resolvedBizName =
+        catalogCfg?.display_name?.trim() ||
+        (() => {
+          try {
+            const raw = localStorage.getItem('xion_auth_user');
+            const u = raw ? JSON.parse(raw) : null;
+            return u?.business_name || u?.branch_name || '';
+          } catch {
+            return '';
+          }
+        })() ||
+        'nuestro comercio';
+      setBusinessName(resolvedBizName);
+
+      // Si el comercio tiene Pago Móvil configurado con datos en nombre/detalles, incluirlo opcionalmente
+      const pm = Array.isArray(payMethods)
+        ? payMethods.find(
+            (m: any) =>
+              m?.is_active &&
+              (String(m?.code || '').toLowerCase().includes('pago_movil') ||
+                String(m?.name || '').toLowerCase().includes('pago móvil') ||
+                String(m?.name || '').toLowerCase().includes('pago movil'))
+          )
+        : null;
+      const pmDetails =
+        (pm as any)?.account_details ||
+        (pm as any)?.details ||
+        (typeof localStorage !== 'undefined' ? localStorage.getItem('triak_pago_movil_details') : null) ||
+        null;
+      setPagoMovilInfo(pmDetails ? String(pmDetails).trim() : null);
     } catch (err: any) {
       showToast(err.message || 'Error al cargar clientes', 'error');
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSendWhatsAppReminder = async (client: Client) => {
+    const debt = Number(client.current_debt) || 0;
+    if (debt <= 0) return;
+
+    const url = buildFriendlyReminderUrl({
+      clientName: client.name,
+      businessName,
+      debtUsd: debt,
+      bcvRate: bcvUsdRate,
+      phone: client.phone,
+      pagoMovilDetails: pagoMovilInfo,
+    });
+    if (!url) {
+      showToast('El cliente no tiene número de WhatsApp registrado.', 'warning');
+      return;
+    }
+
+    openWhatsAppUrl(url);
+
+    // Registrar fecha/hora del último recordatorio enviado
+    const res = await api.recordClientPaymentReminder(client.id);
+    const stamped = res.last_reminder_sent_at;
+    setClients((prev) =>
+      prev.map((c) => (c.id === client.id ? { ...c, last_reminder_sent_at: stamped } : c))
+    );
+    setSelectedClientForLedger((prev) =>
+      prev && prev.id === client.id ? { ...prev, last_reminder_sent_at: stamped } : prev
+    );
   };
 
   useEffect(() => {
@@ -558,13 +643,20 @@ export const ClientsPage: React.FC = () => {
 
                       {/* Deuda Actual */}
                       <td className="py-3.5 px-4 text-right">
-                        <span className={`font-mono font-bold px-2.5 py-1 rounded-lg text-xs inline-block ${
-                          hasDebt 
-                            ? 'bg-rose-500/15 border border-rose-500/30 text-rose-400' 
-                            : 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400'
-                        }`}>
-                          ${(Number(c.current_debt) || 0).toFixed(2)}
-                        </span>
+                        <div className="inline-flex flex-col items-end gap-1">
+                          <span className={`font-mono font-bold px-2.5 py-1 rounded-lg text-xs inline-block ${
+                            hasDebt 
+                              ? 'bg-rose-500/15 border border-rose-500/30 text-rose-400' 
+                              : 'bg-emerald-500/10 border border-emerald-500/20 text-emerald-400'
+                          }`}>
+                            ${(Number(c.current_debt) || 0).toFixed(2)}
+                          </span>
+                          {hasDebt && formatLastReminderLabel(c.last_reminder_sent_at) && (
+                            <span className="text-[10px] text-slate-500 whitespace-nowrap">
+                              {formatLastReminderLabel(c.last_reminder_sent_at)}
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Estado */}
@@ -587,6 +679,29 @@ export const ClientsPage: React.FC = () => {
                       {/* Acciones */}
                       <td className="py-3.5 px-4 text-center">
                         <div className="flex items-center justify-center gap-1">
+                          {hasDebt && (() => {
+                            const hasValidPhone = Boolean(sanitizeVenezuelanWhatsAppPhone(c.phone));
+                            return (
+                              <button
+                                type="button"
+                                disabled={!hasValidPhone}
+                                onClick={() => handleSendWhatsAppReminder(c)}
+                                className={`inline-flex items-center gap-1 px-2 py-1.5 rounded-lg border text-[11px] font-semibold transition-all ${
+                                  hasValidPhone
+                                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/20 hover:border-emerald-400/50 cursor-pointer'
+                                    : 'bg-slate-950 border-slate-800 text-slate-600 cursor-not-allowed opacity-60'
+                                }`}
+                                title={
+                                  hasValidPhone
+                                    ? 'Recordar pago por WhatsApp'
+                                    : 'El cliente no tiene número de WhatsApp registrado'
+                                }
+                              >
+                                <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+                                <span className="hidden xl:inline">Recordar pago</span>
+                              </button>
+                            );
+                          })()}
                           <button
                             onClick={() => handleOpenLedgerModal(c)}
                             className="p-1.5 rounded-lg bg-slate-950 border border-slate-800 text-slate-400 hover:text-cyan-400 hover:border-cyan-500/30 transition-all"
@@ -818,14 +933,45 @@ export const ClientsPage: React.FC = () => {
               <div className="p-2.5 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
                 <Receipt className="w-6 h-6" />
               </div>
-              <div>
-                <h3 className="text-lg font-bold text-white">{selectedClientForLedger.name}</h3>
-                <div className="flex items-center gap-3 text-xs text-slate-400 mt-0.5">
+              <div className="flex-1 min-w-0 pr-6">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-lg font-bold text-white truncate">{selectedClientForLedger.name}</h3>
+                  {(Number(selectedClientForLedger.current_debt) || 0) > 0 && (() => {
+                    const hasValidPhone = Boolean(sanitizeVenezuelanWhatsAppPhone(selectedClientForLedger.phone));
+                    return (
+                      <button
+                        type="button"
+                        disabled={!hasValidPhone}
+                        onClick={() => handleSendWhatsAppReminder(selectedClientForLedger)}
+                        title={
+                          hasValidPhone
+                            ? 'Enviar recordatorio amable por WhatsApp'
+                            : 'El cliente no tiene número de WhatsApp registrado'
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all ${
+                          hasValidPhone
+                            ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300 hover:bg-emerald-500/25'
+                            : 'bg-slate-950 border-slate-800 text-slate-600 cursor-not-allowed opacity-60'
+                        }`}
+                      >
+                        <WhatsAppIcon className="w-3.5 h-3.5 shrink-0" />
+                        <span>Recordar pago</span>
+                      </button>
+                    );
+                  })()}
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 mt-0.5">
                   <span className="font-mono">{selectedClientForLedger.identification_type}-{selectedClientForLedger.identification_number}</span>
                   <span>•</span>
                   <span>Límite: <strong className="text-slate-200 font-mono">${(Number(selectedClientForLedger.credit_limit) || 0).toFixed(2)}</strong></span>
                   <span>•</span>
                   <span>Deuda Actual: <strong className="text-rose-400 font-mono">${(Number(selectedClientForLedger.current_debt) || 0).toFixed(2)}</strong></span>
+                  {formatLastReminderLabel(selectedClientForLedger.last_reminder_sent_at) && (
+                    <>
+                      <span>•</span>
+                      <span className="text-emerald-400/90">{formatLastReminderLabel(selectedClientForLedger.last_reminder_sent_at)}</span>
+                    </>
+                  )}
                 </div>
               </div>
             </div>

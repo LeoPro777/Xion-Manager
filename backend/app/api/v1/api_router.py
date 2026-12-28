@@ -10066,6 +10066,7 @@ async def list_clients(
                 "credit_limit": float(c.credit_limit_usd or 0.0),
                 "credit_limit_usd": float(c.credit_limit_usd or 0.0),
                 "current_debt": max(0.0, calculated_debt),
+                "last_reminder_sent_at": c.last_reminder_sent_at.isoformat() if getattr(c, "last_reminder_sent_at", None) else None,
                 "is_active": c.is_active,
                 "created_at": c.created_at.isoformat() if c.created_at else None,
                 "updated_at": c.updated_at.isoformat() if c.updated_at else None
@@ -10224,6 +10225,7 @@ async def get_client(
                 "credit_limit": float(client.credit_limit_usd or 0.0),
                 "credit_limit_usd": float(client.credit_limit_usd or 0.0),
                 "current_debt": float(client.current_debt or 0.0),
+                "last_reminder_sent_at": client.last_reminder_sent_at.isoformat() if getattr(client, "last_reminder_sent_at", None) else None,
                 "is_active": client.is_active,
                 "created_at": client.created_at.isoformat() if client.created_at else None,
                 "updated_at": client.updated_at.isoformat() if client.updated_at else None
@@ -10235,6 +10237,44 @@ async def get_client(
     if not mem:
         raise HTTPException(status_code=404, detail="Cliente no encontrado.")
     return mem
+
+
+@api_router.post("/clients/{client_id}/payment-reminder")
+async def record_client_payment_reminder(
+    client_id: str,
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Registra la fecha y hora del último recordatorio amable de pago enviado por WhatsApp
+    para evitar mensajes duplicados el mismo día.
+    """
+    verify_system_operational()
+    resolved_biz_id, _ = _require_tenant_context(authorization)
+    now_utc = datetime.utcnow()
+
+    res = await db.execute(
+        select(ClientModel).where(
+            ClientModel.id == client_id,
+            ClientModel.business_id == resolved_biz_id,
+            ClientModel.deleted_at == None,
+        )
+    )
+    client = res.scalar_one_or_none()
+    if not client:
+        raise HTTPException(status_code=404, detail="Cliente no encontrado.")
+
+    client.last_reminder_sent_at = now_utc
+    client.updated_at = now_utc
+    db.add(client)
+    await db.commit()
+    await db.refresh(client)
+
+    return {
+        "status": "RECORDED",
+        "client_id": client.id,
+        "last_reminder_sent_at": client.last_reminder_sent_at.isoformat(),
+    }
 
 @api_router.put("/clients/{client_id}", response_model=ClientResponse)
 async def update_client(
