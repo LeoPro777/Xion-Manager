@@ -50,9 +50,8 @@ export const BranchesPage: React.FC = () => {
   const [cashSessions, setCashSessions] = useState<CashSessionSyncItem[]>([]);
   
   // Navigation and Filter States
-  const [rightPanelView, setRightPanelView] = useState<'map' | 'list'>('map');
+  const [rightPanelView, setRightPanelView] = useState<'map' | 'list'>('list');
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
   const [branchFilter, setBranchFilter] = useState('all');
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
   const [selectedOverviewMarkerId, setSelectedOverviewMarkerId] = useState<string | undefined>();
@@ -399,10 +398,8 @@ export const BranchesPage: React.FC = () => {
   const filteredBranches = branches.filter(b => {
     const q = searchQuery.toLowerCase();
     const matchesSearch = !q || b.name.toLowerCase().includes(q) || (b.address || '').toLowerCase().includes(q);
-    const matchesStatus =
-      statusFilter === 'all' ? true : statusFilter === 'active' ? b.is_active : !b.is_active;
     const matchesBranch = branchFilter === 'all' || b.id === branchFilter;
-    return matchesSearch && matchesStatus && matchesBranch;
+    return matchesSearch && matchesBranch;
   });
 
   const activeSelectedBranch =
@@ -1015,22 +1012,7 @@ export const BranchesPage: React.FC = () => {
            VISTA GENERAL SPLIT-VIEW (TODAS LAS SUCURSALES)
         ======================================================== */
         <div className="space-y-4">
-      {/* Subtítulo compacto operativo */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
-        <span>
-          Gestión de sedes · <strong className="text-slate-300 font-medium">{branches.length} {branches.length === 1 ? 'sucursal registrada' : 'sucursales registradas'}</strong> · <strong className="text-slate-300 font-medium">{totalActiveRegisters} {totalActiveRegisters === 1 ? 'caja operativa' : 'cajas operativas'}</strong>
-        </span>
-        <button
-          type="button"
-          onClick={handleOpenPairingModal}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-800 text-cyan-400 text-xs font-medium transition-colors"
-        >
-          <Tv className="w-3.5 h-3.5" />
-          <span>Conectar caja</span>
-        </button>
-      </div>
-
-      {/* Top Search, Filters & Primary Action Row */}
+      {/* Top Search, Branch Filter & Action Row */}
       <div className="flex flex-col md:flex-row items-stretch md:items-center gap-2.5">
         <div className="relative flex-1 bg-slate-900 border border-slate-800/90 rounded-xl flex items-center px-3.5 py-2 focus-within:border-cyan-500/50 transition-colors">
           <Search className="w-4 h-4 text-slate-500 mr-2.5 shrink-0" />
@@ -1049,20 +1031,6 @@ export const BranchesPage: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-          <div className="relative bg-slate-900 border border-slate-800/90 rounded-xl px-3 py-2 text-xs text-slate-300 flex items-center">
-            <span className="text-slate-500 mr-1">Estado:</span>
-            <select
-              value={statusFilter}
-              onChange={e => setStatusFilter(e.target.value as 'all' | 'active' | 'inactive')}
-              className="bg-transparent pr-5 text-slate-100 font-medium focus:outline-none appearance-none cursor-pointer"
-            >
-              <option value="all" className="bg-slate-900">Todos</option>
-              <option value="active" className="bg-slate-900">Operativas</option>
-              <option value="inactive" className="bg-slate-900">Inactivas</option>
-            </select>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 pointer-events-none" />
-          </div>
-
           <div className="relative bg-slate-900 border border-slate-800/90 rounded-xl px-3 py-2 text-xs text-slate-300 flex items-center">
             <span className="text-slate-500 mr-1">Sede:</span>
             <select
@@ -1083,10 +1051,19 @@ export const BranchesPage: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => handleOpenBranchModal()}
+            onClick={handleOpenPairingModal}
             className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs transition-colors shrink-0"
           >
-            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            <Tv className="w-3.5 h-3.5" />
+            <span>Conectar caja</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleOpenBranchModal()}
+            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-medium text-xs transition-colors shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
             <span>Nueva Sucursal</span>
           </button>
         </div>
@@ -1246,25 +1223,30 @@ export const BranchesPage: React.FC = () => {
           <div className="px-4 sm:px-5 py-3.5 border-b border-slate-800/70 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <h3 className="text-sm font-semibold text-slate-100 truncate">
-                {rightPanelView === 'map'
-                  ? 'Ubicación de Sedes'
-                  : `Cajas · ${activeSelectedBranch?.name || 'Todas las Sedes'}`}
+                <span className="md:hidden">
+                  {`Cajas · ${activeSelectedBranch?.name || 'Todas las Sedes'}`}
+                </span>
+                <span className="hidden md:inline">
+                  {rightPanelView === 'map'
+                    ? 'Ubicación de Sedes'
+                    : `Cajas · ${activeSelectedBranch?.name || 'Todas las Sedes'}`}
+                </span>
               </h3>
             </div>
 
             <div className="flex items-center gap-2">
-              {rightPanelView === 'list' && (
-                <button
-                  type="button"
-                  onClick={() => handleOpenRegisterModal(undefined, activeSelectedBranch?.id)}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-400 text-xs font-semibold transition-colors"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Nueva Caja</span>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => handleOpenRegisterModal(undefined, activeSelectedBranch?.id)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-400 text-xs font-semibold transition-colors ${
+                  rightPanelView === 'map' ? 'md:hidden' : ''
+                }`}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Nueva Caja</span>
+              </button>
 
-              <div className="inline-flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-xs">
+              <div className="hidden md:inline-flex items-center bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-xs">
                 <button
                   type="button"
                   onClick={() => setRightPanelView('list')}
@@ -1290,8 +1272,8 @@ export const BranchesPage: React.FC = () => {
           </div>
 
           {/* Panel Body */}
-          {rightPanelView === 'map' ? (
-            <div className="relative">
+          {rightPanelView === 'map' && (
+            <div className="hidden md:block relative">
               <div className="p-2">
                 <LocationMapPicker
                   latitude={mapCenterLat}
@@ -1316,8 +1298,9 @@ export const BranchesPage: React.FC = () => {
                 </span>
               </div>
             </div>
-          ) : (
-            <div className="p-4 space-y-3 min-h-[460px]">
+          )}
+
+          <div className={`p-4 space-y-3 min-h-[320px] md:min-h-[460px] ${rightPanelView === 'map' ? 'md:hidden' : ''}`}>
               {selectedBranchRegisters.length === 0 ? (
                 <div className="py-16 text-center space-y-3">
                   <Monitor className="w-10 h-10 text-slate-700 mx-auto" />
@@ -1407,7 +1390,6 @@ export const BranchesPage: React.FC = () => {
                 ))
               )}
             </div>
-          )}
         </div>
       </div>
         </div>
