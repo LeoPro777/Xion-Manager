@@ -5,9 +5,13 @@ import {
   Clock, Calendar, User, FileText, Check, ArrowRight
 } from 'lucide-react';
 import { api, Sale, SaleItem, SalePayment } from '../services/api';
+import { PaginationBar } from '../components/PaginationBar';
 
 export const SalesPage: React.FC = () => {
   const [sales, setSales] = useState<Sale[]>([]);
+  const [totalSales, setTotalSales] = useState<number>(0);
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(25);
   const [loading, setLoading] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'COMPLETED' | 'REFUNDED'>('ALL');
@@ -32,11 +36,17 @@ export const SalesPage: React.FC = () => {
     setTimeout(() => setBannerMsg(null), 5000);
   };
 
-  const loadSales = async () => {
+  const loadSales = async (targetPage = page, targetSize = pageSize) => {
     setLoading(true);
     try {
-      const data = await api.getSales(search, statusFilter === 'ALL' ? undefined : statusFilter);
-      setSales(data);
+      const res = await api.getSalesPaginated({
+        search,
+        status: statusFilter === 'ALL' ? undefined : statusFilter,
+        page: targetPage,
+        limit: targetSize,
+      });
+      setSales(res.items);
+      setTotalSales(res.total);
     } catch (err: any) {
       showToast(err.message || 'Error al cargar las ventas', 'error');
     } finally {
@@ -45,12 +55,14 @@ export const SalesPage: React.FC = () => {
   };
 
   useEffect(() => {
-    loadSales();
+    setPage(1);
+    loadSales(1, pageSize);
   }, [statusFilter]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    loadSales();
+    setPage(1);
+    loadSales(1, pageSize);
   };
 
   const handleViewDetail = async (sale: Sale) => {
@@ -169,7 +181,7 @@ export const SalesPage: React.FC = () => {
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={loadSales}
+            onClick={() => loadSales()}
             disabled={loading}
             className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl flex items-center gap-2 text-sm font-medium border border-slate-700 transition"
           >
@@ -390,6 +402,21 @@ export const SalesPage: React.FC = () => {
             </tbody>
           </table>
         </div>
+        <PaginationBar
+          page={page}
+          pageSize={pageSize}
+          totalItems={totalSales}
+          itemLabel="ventas"
+          onPageChange={(next) => {
+            setPage(next);
+            loadSales(next, pageSize);
+          }}
+          onPageSizeChange={(nextSize) => {
+            setPageSize(nextSize);
+            setPage(1);
+            loadSales(1, nextSize);
+          }}
+        />
       </div>
 
       {/* Modal: Detalle de Venta */}

@@ -14,6 +14,7 @@ import {
   openWhatsAppUrl,
   formatLastReminderLabel,
 } from '../utils/whatsappReminder';
+import { PaginationBar } from '../components/PaginationBar';
 
 const WhatsAppIcon: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
   <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
@@ -26,6 +27,8 @@ export const ClientsPage: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [search, setSearch] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE' | 'WITH_DEBT'>('ALL');
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(25);
   const [maxGlobalCredit, setMaxGlobalCredit] = useState<number>(1000.0);
   const [bcvUsdRate, setBcvUsdRate] = useState<number>(36.5);
   const [businessName, setBusinessName] = useState<string>('nuestro comercio');
@@ -183,6 +186,15 @@ export const ClientsPage: React.FC = () => {
       );
     });
   }, [clients, statusFilter, search]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [statusFilter, search]);
+
+  const paginatedClients = useMemo(() => {
+    const start = (page - 1) * pageSize;
+    return filteredClients.slice(start, start + pageSize);
+  }, [filteredClients, page, pageSize]);
 
   const handleOpenCreateModal = () => {
     setEditingClient(null);
@@ -571,7 +583,7 @@ export const ClientsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/50 text-xs text-slate-300">
-                {filteredClients.map(c => {
+                {paginatedClients.map(c => {
                   const hasDebt = (Number(c.current_debt) || 0) > 0;
                   const initials = c.name
                     .split(' ')
@@ -731,6 +743,16 @@ export const ClientsPage: React.FC = () => {
               </tbody>
             </table>
           </div>
+        )}
+        {!loading && filteredClients.length > 0 && (
+          <PaginationBar
+            page={page}
+            pageSize={pageSize}
+            totalItems={filteredClients.length}
+            itemLabel="clientes"
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
         )}
       </div>
 

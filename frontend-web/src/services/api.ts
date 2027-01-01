@@ -2784,20 +2784,37 @@ export const api = {
   // Ecosistema Transaccional de Ventas (Sales API)
   // ==========================================
 
-  async getSales(search?: string, status?: string, branchId?: string): Promise<Sale[]> {
+  async getSales(search?: string, status?: string, branchId?: string, page?: number, limit?: number): Promise<Sale[]> {
+    const res = await this.getSalesPaginated({ search, status, branchId, page, limit });
+    return res.items;
+  },
+
+  async getSalesPaginated(opts?: {
+    search?: string;
+    status?: string;
+    branchId?: string;
+    page?: number;
+    limit?: number;
+  }): Promise<{ items: Sale[]; total: number; page: number; limit: number }> {
+    const page = opts?.page || 1;
+    const limit = opts?.limit || 50;
     try {
       const params = new URLSearchParams();
-      if (search) params.append('search', search);
-      if (status && status !== 'ALL') params.append('status', status.toLowerCase());
-      if (branchId) params.append('branch_id', branchId);
+      if (opts?.search) params.append('search', opts.search);
+      if (opts?.status && opts.status !== 'ALL') params.append('status', opts.status.toLowerCase());
+      if (opts?.branchId) params.append('branch_id', opts.branchId);
+      params.append('page', String(page));
+      params.append('limit', String(limit));
       const res = await authFetch(`/api/v1/sales?${params.toString()}`, { headers: authHeaders() });
       if (res.ok) {
-        return await res.json();
+        const items: Sale[] = await res.json();
+        const total = Number(res.headers.get('X-Total-Count') || items.length);
+        return { items, total, page, limit };
       }
     } catch (e) {
       console.warn('Fallback a ventas locales/memoria', e);
     }
-    return [];
+    return { items: [], total: 0, page, limit };
   },
 
   async getSaleDetail(saleId: string): Promise<Sale> {

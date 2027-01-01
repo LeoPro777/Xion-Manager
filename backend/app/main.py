@@ -20,6 +20,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Total-Count", "X-Page", "X-Limit", "X-Total-Pages", "X-Has-Next"],
 )
 
 # Optional Local Static Files for Legacy Uploads (Development / Offline Fallback)
@@ -261,6 +262,18 @@ async def on_startup():
                 );
                 """,
                 "CREATE INDEX IF NOT EXISTS ix_bcv_exchange_rates_synced_at ON public.bcv_exchange_rates (synced_at DESC);",
+                # Índices compuestos y parciales para paginación eficiente por negocio y fecha (PostgreSQL)
+                "CREATE INDEX IF NOT EXISTS ix_products_biz_active_created ON public.products (business_id, created_at DESC) WHERE deleted_at IS NULL AND is_active = TRUE;",
+                "CREATE INDEX IF NOT EXISTS ix_sales_biz_created ON public.sales (business_id, created_at DESC);",
+                "CREATE INDEX IF NOT EXISTS ix_sales_biz_branch_created ON public.sales (business_id, branch_id, created_at DESC);",
+                "CREATE INDEX IF NOT EXISTS ix_purchases_biz_created ON public.purchases (business_id, created_at DESC);",
+                "CREATE INDEX IF NOT EXISTS ix_clients_biz_created ON public.clients (business_id, created_at DESC) WHERE deleted_at IS NULL;",
+                "CREATE INDEX IF NOT EXISTS ix_suppliers_biz_name ON public.suppliers (business_id, name ASC) WHERE deleted_at IS NULL;",
+                "CREATE INDEX IF NOT EXISTS ix_inv_tx_biz_created ON public.inventory_transactions (business_id, created_at DESC);",
+                "CREATE INDEX IF NOT EXISTS ix_audit_logs_biz_created ON public.audit_logs (business_id, created_at DESC);",
+                "CREATE INDEX IF NOT EXISTS ix_cash_sessions_biz_created ON public.cash_sessions (business_id, created_at DESC);",
+                "CREATE INDEX IF NOT EXISTS ix_delivery_notes_biz_created ON public.delivery_notes (business_id, created_at DESC);",
+                "CREATE INDEX IF NOT EXISTS ix_users_biz_created ON public.users (business_id, created_at DESC);",
             ]
             for alter_sql in additive_alters:
                 try:

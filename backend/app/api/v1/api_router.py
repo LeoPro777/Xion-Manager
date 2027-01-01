@@ -192,6 +192,41 @@ def _normalize_currency_config(
     return base, enabled, rates
 
 
+def _resolve_pagination(
+    page: Optional[int],
+    limit: Optional[int],
+    offset: Optional[int],
+    default_limit: int = 50,
+    unpaged_limit: int = 500,
+    max_limit: int = 500,
+) -> tuple[int, int, int]:
+    """
+    Resuelve (page, limit, offset) de forma segura y retrocompatible:
+    - Si el cliente envía `page`, usa `limit` (por defecto `default_limit`) y calcula `offset = (page - 1) * limit`.
+    - Si no envía `page`, respeta `limit` (por defecto `unpaged_limit`) y `offset` (por defecto 0).
+    """
+    if page is not None:
+        eff_page = max(1, int(page))
+        eff_limit = min(max_limit, max(1, int(limit or default_limit)))
+        eff_offset = (eff_page - 1) * eff_limit
+        return eff_page, eff_limit, eff_offset
+
+    eff_limit = min(max_limit, max(1, int(limit or unpaged_limit)))
+    eff_offset = max(0, int(offset or 0))
+    eff_page = (eff_offset // eff_limit) + 1
+    return eff_page, eff_limit, eff_offset
+
+
+def _set_pagination_headers(response: Response, total: int, page: int, limit: int) -> None:
+    """Inyecta encabezados estándar de paginación (expuestos vía CORS)."""
+    total_pages = max(1, math.ceil(total / max(1, limit)))
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Page"] = str(page)
+    response.headers["X-Limit"] = str(limit)
+    response.headers["X-Total-Pages"] = str(total_pages)
+    response.headers["X-Has-Next"] = "true" if page < total_pages else "false"
+
+
 async def _get_business_cash_denominations(biz_id: Optional[str], db: AsyncSession) -> Dict[str, List[int]]:
     """Obtiene las denominaciones de billetes configuradas para un negocio desde PostgreSQL."""
     try:
@@ -4190,46 +4225,54 @@ async def update_combo_components(
 @api_router.get("/inventory")
 @api_router.get("/inventory/products")
 async def list_products(
+    response: Response,
     branch_id: Optional[str] = None,
     search: Optional[str] = None,
     category: Optional[str] = None,
     product_type: Optional[str] = None,
     stock_status: Optional[str] = None,
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: Optional[int] = Query(None, ge=0),
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
     biz_id, _ = _require_tenant_context(authorization)
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=500)
 
     try:
-        stmt = select(ProductModel).where(
+        base_stmt = select(ProductModel).where(
             ProductModel.business_id == biz_id,
             ProductModel.deleted_at.is_(None),
             ProductModel.is_active == True
         )
         if search and search.strip():
             s_term = f"%{search.strip().lower()}%"
-            stmt = stmt.where(or_(
+            base_stmt = base_stmt.where(or_(
                 func.lower(ProductModel.name).like(s_term),
                 func.lower(ProductModel.sku).like(s_term),
                 func.lower(ProductModel.barcode).like(s_term),
                 func.lower(ProductModel.category).like(s_term)
             ))
         if category and category.strip() and category.upper() != "ALL":
-            stmt = stmt.where(ProductModel.category == category.strip())
+            base_stmt = base_stmt.where(ProductModel.category == category.strip())
         if product_type and product_type.strip():
-            stmt = stmt.where(ProductModel.product_type == product_type.strip())
+            base_stmt = base_stmt.where(ProductModel.product_type == product_type.strip())
         if stock_status and stock_status.upper() == "OPTIMAL":
-            stmt = stmt.where(ProductModel.current_stock > ProductModel.min_stock_alert)
+            base_stmt = base_stmt.where(ProductModel.current_stock > ProductModel.min_stock_alert)
         elif stock_status and stock_status.upper() == "LOW":
-            stmt = stmt.where(
+            base_stmt = base_stmt.where(
                 ProductModel.current_stock > 0,
                 ProductModel.current_stock <= ProductModel.min_stock_alert
             )
         elif stock_status and stock_status.upper() == "OUT":
-            stmt = stmt.where(ProductModel.current_stock <= 0)
+            base_stmt = base_stmt.where(ProductModel.current_stock <= 0)
 
-        stmt = stmt.order_by(ProductModel.created_at.desc())
+        total_count = int((await db.execute(select(func.count()).select_from(base_stmt.subquery()))).scalar() or 0)
+        _set_pagination_headers(response, total_count, eff_page, eff_limit)
+
+        stmt = base_stmt.order_by(ProductModel.created_at.desc()).limit(eff_limit).offset(eff_offset)
         res = await db.execute(stmt)
         db_prods = res.scalars().all()
 
@@ -5045,30 +5088,40 @@ async def delete_product(
 @api_router.get("/inventory/transactions")
 @api_router.get("/inventory/kardex")
 async def list_kardex_transactions(
+    response: Response,
     product_id: Optional[str] = None,
     tx_type: Optional[str] = None,
     reason: Optional[str] = None,
-    limit: int = 100,
-    offset: int = 0,
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: Optional[int] = Query(None, ge=0),
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
     biz_id, _ = _require_tenant_context(authorization)
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=100)
 
+    count_stmt = select(func.count(InventoryTransactionModel.id)).where(InventoryTransactionModel.business_id == biz_id)
     stmt = (
         select(InventoryTransactionModel, ProductModel.name, ProductModel.sku)
         .join(ProductModel, InventoryTransactionModel.product_id == ProductModel.id, isouter=True)
         .where(InventoryTransactionModel.business_id == biz_id)
     )
     if product_id:
+        count_stmt = count_stmt.where(InventoryTransactionModel.product_id == product_id)
         stmt = stmt.where(InventoryTransactionModel.product_id == product_id)
     if tx_type:
+        count_stmt = count_stmt.where(InventoryTransactionModel.tx_type == tx_type.upper())
         stmt = stmt.where(InventoryTransactionModel.tx_type == tx_type.upper())
     if reason:
+        count_stmt = count_stmt.where(InventoryTransactionModel.reason == reason.upper())
         stmt = stmt.where(InventoryTransactionModel.reason == reason.upper())
 
-    stmt = stmt.order_by(InventoryTransactionModel.created_at.desc()).limit(limit).offset(offset)
+    total_count = int((await db.execute(count_stmt)).scalar() or 0)
+    _set_pagination_headers(response, total_count, eff_page, eff_limit)
+
+    stmt = stmt.order_by(InventoryTransactionModel.created_at.desc()).limit(eff_limit).offset(eff_offset)
     res = await db.execute(stmt)
     rows = res.all()
 
@@ -5136,37 +5189,46 @@ supplier_ledger_db: List[dict] = []
 
 @api_router.get("/suppliers")
 async def list_suppliers(
+    response: Response,
     search: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: Optional[int] = Query(None, ge=0),
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Listar proveedores registrados en el negocio con saldo adeudado en CxP.
+    Listar proveedores registrados en el negocio con saldo adeudado en CxP (paginado).
     """
     verify_system_operational()
     biz_id, _ = _require_tenant_context(authorization)
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=200)
 
     try:
-        stmt = select(SupplierModel).where(SupplierModel.business_id == biz_id, SupplierModel.deleted_at == None)
+        base_stmt = select(SupplierModel).where(SupplierModel.business_id == biz_id, SupplierModel.deleted_at == None)
         if search:
             s_term = f"%{search.lower()}%"
-            stmt = stmt.where(or_(
+            base_stmt = base_stmt.where(or_(
                 func.lower(SupplierModel.name).like(s_term),
                 func.lower(SupplierModel.rif).like(s_term),
                 func.lower(SupplierModel.category).like(s_term)
             ))
         if status:
             if status.lower() == "active":
-                stmt = stmt.where(SupplierModel.is_active == True)
+                base_stmt = base_stmt.where(SupplierModel.is_active == True)
             elif status.lower() == "inactive":
-                stmt = stmt.where(SupplierModel.is_active == False)
+                base_stmt = base_stmt.where(SupplierModel.is_active == False)
             elif status.lower() == "with_debt":
-                stmt = stmt.where(SupplierModel.current_balance_usd > 0)
-        stmt = stmt.order_by(SupplierModel.name.asc())
+                base_stmt = base_stmt.where(SupplierModel.current_balance_usd > 0)
+
+        total_count = int((await db.execute(select(func.count()).select_from(base_stmt.subquery()))).scalar() or 0)
+        _set_pagination_headers(response, total_count, eff_page, eff_limit)
+
+        stmt = base_stmt.order_by(SupplierModel.name.asc()).limit(eff_limit).offset(eff_offset)
         res = await db.execute(stmt)
         sups = res.scalars().all()
-        if sups:
+        if sups or total_count == 0:
             return [{
                 "id": s.id,
                 "business_id": s.business_id,
@@ -5192,7 +5254,8 @@ async def list_suppliers(
     if search:
         s_low = search.lower()
         res = [s for s in res if s_low in s.get("name", "").lower() or s_low in s.get("rif", "").lower()]
-    return res
+    _set_pagination_headers(response, len(res), eff_page, eff_limit)
+    return res[eff_offset:eff_offset + eff_limit]
 
 @api_router.post("/suppliers", status_code=status.HTTP_201_CREATED)
 async def create_supplier(
@@ -5419,61 +5482,80 @@ async def register_supplier_payment_direct(
 
 @api_router.get("/purchases")
 async def list_purchases(
+    response: Response,
     supplier_id: Optional[str] = Query(None),
     branch_id: Optional[str] = Query(None),
     payment_status: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: Optional[int] = Query(None, ge=0),
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Listar compras históricas y recepciones de mercancía.
+    Listar compras históricas y recepciones de mercancía (paginado y sin N+1).
     """
     verify_system_operational()
     biz_id, _ = _require_tenant_context(authorization)
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=100)
 
     try:
-        stmt = select(PurchaseModel).where(PurchaseModel.business_id == biz_id)
+        base_stmt = select(PurchaseModel).where(PurchaseModel.business_id == biz_id)
         if supplier_id:
-            stmt = stmt.where(PurchaseModel.supplier_id == supplier_id)
+            base_stmt = base_stmt.where(PurchaseModel.supplier_id == supplier_id)
         if branch_id:
-            stmt = stmt.where(PurchaseModel.branch_id == branch_id)
+            base_stmt = base_stmt.where(PurchaseModel.branch_id == branch_id)
         if payment_status and payment_status.upper() != "ALL":
-            stmt = stmt.where(func.lower(PurchaseModel.payment_status) == payment_status.lower())
+            base_stmt = base_stmt.where(func.lower(PurchaseModel.payment_status) == payment_status.lower())
         if search:
             s_term = f"%{search.lower()}%"
-            stmt = stmt.where(or_(
+            base_stmt = base_stmt.where(or_(
                 func.lower(PurchaseModel.invoice_number).like(s_term),
                 func.lower(PurchaseModel.supplier_name).like(s_term)
             ))
-        stmt = stmt.order_by(PurchaseModel.created_at.desc()).limit(100)
+
+        total_count = int((await db.execute(select(func.count()).select_from(base_stmt.subquery()))).scalar() or 0)
+        _set_pagination_headers(response, total_count, eff_page, eff_limit)
+
+        stmt = base_stmt.order_by(PurchaseModel.created_at.desc()).limit(eff_limit).offset(eff_offset)
         res = await db.execute(stmt)
         purchases_rows = res.scalars().all()
 
-        results = []
+        # Carga en lote (Batch IN) de ítems y sucursales para eliminar consultas N+1
+        purchase_ids = [p.id for p in purchases_rows]
+        branch_ids = list({p.branch_id for p in purchases_rows if p.branch_id})
+
+        items_by_purchase: Dict[str, List[dict]] = {}
+        if purchase_ids:
+            i_res = await db.execute(
+                select(PurchaseItemModel).where(PurchaseItemModel.purchase_id.in_(purchase_ids))
+            )
+            for it in i_res.scalars().all():
+                items_by_purchase.setdefault(it.purchase_id, []).append({
+                    "id": it.id,
+                    "product_id": it.product_id,
+                    "product_name": it.product_name or "Producto",
+                    "quantity": float(it.quantity),
+                    "unit_cost_usd": float(it.unit_cost_usd or it.cost_usd or 0.0),
+                    "cost_usd": float(it.unit_cost_usd or it.cost_usd or 0.0),
+                    "cost_bs": float(it.cost_bs or 0.0),
+                    "total_cost_usd": float(it.total_cost_usd or it.total_usd or 0.0),
+                    "total_usd": float(it.total_cost_usd or it.total_usd or 0.0),
+                    "lot_number": it.lot_number
+                })
+
         branch_cache: Dict[str, str] = {}
+        if branch_ids:
+            br_res = await db.execute(
+                select(BranchModel.id, BranchModel.name).where(BranchModel.id.in_(branch_ids))
+            )
+            branch_cache = {bid: bname for bid, bname in br_res.all()}
+
+        results = []
         for p in purchases_rows:
-            i_res = await db.execute(select(PurchaseItemModel).where(PurchaseItemModel.purchase_id == p.id))
-            p_items_rows = i_res.scalars().all()
-            items_list = [{
-                "id": it.id,
-                "product_id": it.product_id,
-                "product_name": it.product_name or "Producto",
-                "quantity": float(it.quantity),
-                "unit_cost_usd": float(it.unit_cost_usd or it.cost_usd or 0.0),
-                "cost_usd": float(it.unit_cost_usd or it.cost_usd or 0.0),
-                "cost_bs": float(it.cost_bs or 0.0),
-                "total_cost_usd": float(it.total_cost_usd or it.total_usd or 0.0),
-                "total_usd": float(it.total_cost_usd or it.total_usd or 0.0),
-                "lot_number": it.lot_number
-            } for it in p_items_rows]
-
-            br_name = branch_cache.get(p.branch_id)
-            if br_name is None and p.branch_id:
-                br_res = await db.execute(select(BranchModel.name).where(BranchModel.id == p.branch_id))
-                br_name = br_res.scalar_one_or_none() or "Sucursal Principal"
-                branch_cache[p.branch_id] = br_name
-
+            items_list = items_by_purchase.get(p.id, [])
+            br_name = branch_cache.get(p.branch_id) if p.branch_id else None
             results.append({
                 "id": p.id,
                 "business_id": p.business_id,
@@ -5497,20 +5579,21 @@ async def list_purchases(
                 "items": items_list,
                 "created_at": p.created_at.isoformat() if p.created_at else None
             })
-        if results:
+        if results or total_count == 0:
             return results
     except Exception:
         pass
 
     # Fallback memoria
-    res = purchases_db
+    res = [p for p in purchases_db if p.get("business_id") == biz_id]
     if supplier_id:
         res = [p for p in res if p.get("supplier_id") == supplier_id]
     if branch_id:
         res = [p for p in res if p.get("branch_id") == branch_id]
     if payment_status and payment_status.upper() != "ALL":
         res = [p for p in res if str(p.get("payment_status", "")).lower() == payment_status.lower()]
-    return res
+    _set_pagination_headers(response, len(res), eff_page, eff_limit)
+    return res[eff_offset:eff_offset + eff_limit]
 
 @api_router.get("/purchases/{purchase_id}")
 async def get_purchase_detail(
@@ -5960,28 +6043,48 @@ async def pay_purchase_debt(
 # 5. Users & Approvals
 @api_router.get("/users")
 async def list_users(
+    response: Response,
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: Optional[int] = Query(None, ge=0),
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=200)
     current_user = await get_optional_current_user(authorization, db)
     if current_user and current_user.business_id:
-        result = await db.execute(
-            select(UserModel)
-            .where(
-                or_(
-                    UserModel.business_id == current_user.business_id,
-                    UserModel.business_id.is_(None)
-                )
+        base_stmt = select(UserModel).where(
+            or_(
+                UserModel.business_id == current_user.business_id,
+                UserModel.business_id.is_(None)
             )
-            .order_by(UserModel.created_at.desc())
         )
     else:
-        result = await db.execute(select(UserModel).order_by(UserModel.created_at.desc()))
+        base_stmt = select(UserModel)
+
+    total_count = int((await db.execute(select(func.count()).select_from(base_stmt.subquery()))).scalar() or 0)
+    _set_pagination_headers(response, total_count, eff_page, eff_limit)
+
+    result = await db.execute(base_stmt.order_by(UserModel.created_at.desc()).limit(eff_limit).offset(eff_offset))
     users = result.scalars().all()
+
+    # Batch load branch names (elimina N+1)
+    branch_ids = list({
+        u.branch_id for u in users
+        if u.branch_id and str(u.branch_id).lower() not in ("all", "global", "none")
+    })
+    branch_names: Dict[str, str] = {}
+    if branch_ids:
+        b_res = await db.execute(select(BranchModel.id, BranchModel.name).where(BranchModel.id.in_(branch_ids)))
+        branch_names = {bid: bname for bid, bname in b_res.all()}
+
     out = []
     for u in users:
-        branch_name = await _get_branch_name(u.branch_id, db)
+        if not u.branch_id or str(u.branch_id).lower() in ("all", "global", "none"):
+            branch_name = "Acceso Global (Todas)"
+        else:
+            branch_name = branch_names.get(u.branch_id, "Sucursal Asignada")
         out.append({
             "id": u.id,
             "email": u.email,
@@ -6842,16 +6945,28 @@ async def reject_staff_request(payload: dict = Body(...)):
 # 6. Audit & Cash Sessions
 @api_router.get("/audit/logs")
 async def get_audit_logs(
+    response: Response,
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: Optional[int] = Query(None, ge=0),
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
     biz_id, _ = _require_tenant_context(authorization)
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=100)
+
+    total_count = int((await db.execute(
+        select(func.count(AuditLogModel.id)).where(AuditLogModel.business_id == biz_id)
+    )).scalar() or 0)
+    _set_pagination_headers(response, total_count, eff_page, eff_limit)
+
     result = await db.execute(
         select(AuditLogModel)
         .where(AuditLogModel.business_id == biz_id)
         .order_by(AuditLogModel.created_at.desc())
-        .limit(100)
+        .limit(eff_limit)
+        .offset(eff_offset)
     )
     logs = result.scalars().all()
     return [
@@ -6870,19 +6985,31 @@ async def get_audit_logs(
 
 @api_router.get("/audit/cash-sessions")
 async def get_cash_sessions(
+    response: Response,
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: Optional[int] = Query(None, ge=0),
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
     biz_id, _ = _require_tenant_context(authorization)
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=50)
+
+    total_count = int((await db.execute(
+        select(func.count(CashSessionModel.id)).where(CashSessionModel.business_id == biz_id)
+    )).scalar() or 0)
+    _set_pagination_headers(response, total_count, eff_page, eff_limit)
+
     res = await db.execute(
         select(CashSessionModel)
         .where(CashSessionModel.business_id == biz_id)
         .order_by(CashSessionModel.created_at.desc())
-        .limit(50)
+        .limit(eff_limit)
+        .offset(eff_offset)
     )
     rows = res.scalars().all()
-    if rows:
+    if rows or total_count == 0:
         return [
             {
                 "id": cs.id,
@@ -6899,7 +7026,9 @@ async def get_cash_sessions(
             }
             for cs in rows
         ]
-    return [s for s in cash_sessions_db if s.get("business_id") == biz_id]
+    mem_rows = [s for s in cash_sessions_db if s.get("business_id") == biz_id]
+    _set_pagination_headers(response, len(mem_rows), eff_page, eff_limit)
+    return mem_rows[eff_offset:eff_offset + eff_limit]
 
 # 8. Notifications
 @api_router.get("/notifications")
@@ -7199,14 +7328,20 @@ async def get_destination_accounts():
 
 @api_router.get("/payment-reports", response_model=List[PaymentReportItemSchema])
 async def list_payment_reports(
+    response: Response,
     status_filter: Optional[str] = Query(None, alias="status"),
     currency_filter: Optional[str] = Query(None, alias="currency"),
     payment_method: Optional[str] = None,
     search: Optional[str] = None,
-    subscription_only: bool = False
+    subscription_only: bool = False,
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: Optional[int] = Query(None, ge=0),
 ):
     if not is_system_operational() and not subscription_only:
         verify_system_operational()
+
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=200)
 
     results = payment_reports_db
     if not is_system_operational() or subscription_only:
@@ -7228,7 +7363,9 @@ async def list_payment_reports(
             or s in (r.get("concept") or "").lower()
             or s in (r.get("origin_bank") or "").lower()
         ]
-    return sorted(results, key=lambda x: x["created_at"], reverse=True)
+    ordered = sorted(results, key=lambda x: x["created_at"], reverse=True)
+    _set_pagination_headers(response, len(ordered), eff_page, eff_limit)
+    return ordered[eff_offset:eff_offset + eff_limit]
 
 @api_router.post("/payment-reports", response_model=PaymentReportItemSchema, status_code=status.HTTP_201_CREATED)
 async def create_payment_report(payload: PaymentReportCreate):
@@ -10016,45 +10153,77 @@ async def get_client_credit_limit_config():
 
 @api_router.get("/clients", response_model=List[ClientResponse])
 async def list_clients(
+    response: Response,
     search: Optional[str] = Query(None),
     status: Optional[str] = Query(None),
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: Optional[int] = Query(None, ge=0),
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Listar clientes no eliminados pertenecientes al negocio.
-    Calcula deuda acumulada (current_debt) y admite búsqueda por nombre, email o identificación.
+    Listar clientes no eliminados pertenecientes al negocio (paginado en SQL y sin N+1).
+    Calcula deuda acumulada en lote (GROUP BY client_id) solo para la página solicitada.
     """
     verify_system_operational()
-    current_user = await get_optional_current_user(authorization, db)
     resolved_biz_id, _ = _require_tenant_context(authorization)
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=500)
 
-    clients_list = []
     try:
-        stmt = (
-            select(ClientModel)
-            .where(ClientModel.business_id == resolved_biz_id, ClientModel.deleted_at == None)
-            .order_by(ClientModel.created_at.desc())
+        base_stmt = select(ClientModel).where(
+            ClientModel.business_id == resolved_biz_id,
+            ClientModel.deleted_at == None
         )
+        if status == 'active':
+            base_stmt = base_stmt.where(ClientModel.is_active == True)
+        elif status == 'inactive':
+            base_stmt = base_stmt.where(ClientModel.is_active == False)
+        elif status == 'with_debt':
+            base_stmt = base_stmt.where(ClientModel.current_debt > 0)
+
+        if search and search.strip():
+            s_term = f"%{search.strip().lower()}%"
+            base_stmt = base_stmt.where(or_(
+                func.lower(ClientModel.name).like(s_term),
+                func.lower(ClientModel.email).like(s_term),
+                func.lower(ClientModel.identification_number).like(s_term),
+                func.lower(ClientModel.phone).like(s_term),
+            ))
+
+        total_count = int((await db.execute(select(func.count()).select_from(base_stmt.subquery()))).scalar() or 0)
+        _set_pagination_headers(response, total_count, eff_page, eff_limit)
+
+        stmt = base_stmt.order_by(ClientModel.created_at.desc()).limit(eff_limit).offset(eff_offset)
         res = await db.execute(stmt)
         db_clients = res.scalars().all()
-        for c in db_clients:
-            ledger_stmt = select(
-                func.coalesce(
-                    func.sum(
-                        case(
-                            (ClientReceivablesLedgerModel.tx_type == 'CHARGE', ClientReceivablesLedgerModel.amount_usd),
-                            (ClientReceivablesLedgerModel.tx_type.in_(['PAYMENT', 'DISCOUNT']), -ClientReceivablesLedgerModel.amount_usd),
-                            else_=0.0
-                        )
-                    ),
-                    0.0
-                )
-            ).where(ClientReceivablesLedgerModel.client_id == c.id)
-            debt_res = await db.execute(ledger_stmt)
-            calculated_debt = float(debt_res.scalar() or c.current_debt or 0.0)
 
-            clients_list.append({
+        # Agregación en una sola consulta SQL (GROUP BY) solo para los clientes de esta página
+        client_ids = [c.id for c in db_clients]
+        debt_by_client: Dict[str, float] = {}
+        if client_ids:
+            ledger_stmt = (
+                select(
+                    ClientReceivablesLedgerModel.client_id,
+                    func.coalesce(
+                        func.sum(
+                            case(
+                                (ClientReceivablesLedgerModel.tx_type == 'CHARGE', ClientReceivablesLedgerModel.amount_usd),
+                                (ClientReceivablesLedgerModel.tx_type.in_(['PAYMENT', 'DISCOUNT']), -ClientReceivablesLedgerModel.amount_usd),
+                                else_=0.0
+                            )
+                        ),
+                        0.0
+                    )
+                )
+                .where(ClientReceivablesLedgerModel.client_id.in_(client_ids))
+                .group_by(ClientReceivablesLedgerModel.client_id)
+            )
+            for cid, d_sum in (await db.execute(ledger_stmt)).all():
+                debt_by_client[cid] = float(d_sum or 0.0)
+
+        return [
+            {
                 "id": c.id,
                 "business_id": c.business_id,
                 "name": c.name,
@@ -10065,32 +10234,32 @@ async def list_clients(
                 "identification_number": c.identification_number,
                 "credit_limit": float(c.credit_limit_usd or 0.0),
                 "credit_limit_usd": float(c.credit_limit_usd or 0.0),
-                "current_debt": max(0.0, calculated_debt),
+                "current_debt": max(0.0, debt_by_client.get(c.id, float(c.current_debt or 0.0))),
                 "last_reminder_sent_at": c.last_reminder_sent_at.isoformat() if getattr(c, "last_reminder_sent_at", None) else None,
                 "is_active": c.is_active,
                 "created_at": c.created_at.isoformat() if c.created_at else None,
                 "updated_at": c.updated_at.isoformat() if c.updated_at else None
-            })
+            }
+            for c in db_clients
+        ]
     except Exception:
         clients_list = [c for c in clients_memory_db if c.get("business_id") == resolved_biz_id and not c.get("deleted_at")]
-
-    if status == 'active':
-        clients_list = [c for c in clients_list if c["is_active"] is True]
-    elif status == 'inactive':
-        clients_list = [c for c in clients_list if c["is_active"] is False]
-    elif status == 'with_debt':
-        clients_list = [c for c in clients_list if c["current_debt"] > 0]
-
-    if search and search.strip():
-        term = search.strip().lower()
-        clients_list = [
-            c for c in clients_list
-            if term in c["name"].lower()
-            or (c.get("email") and term in c["email"].lower())
-            or term in c["identification_number"].lower()
-        ]
-
-    return clients_list
+        if status == 'active':
+            clients_list = [c for c in clients_list if c["is_active"] is True]
+        elif status == 'inactive':
+            clients_list = [c for c in clients_list if c["is_active"] is False]
+        elif status == 'with_debt':
+            clients_list = [c for c in clients_list if c["current_debt"] > 0]
+        if search and search.strip():
+            term = search.strip().lower()
+            clients_list = [
+                c for c in clients_list
+                if term in c["name"].lower()
+                or (c.get("email") and term in c["email"].lower())
+                or term in c["identification_number"].lower()
+            ]
+        _set_pagination_headers(response, len(clients_list), eff_page, eff_limit)
+        return clients_list[eff_offset:eff_offset + eff_limit]
 
 @api_router.post("/clients", response_model=ClientResponse, status_code=status.HTTP_201_CREATED)
 async def create_client(
@@ -10850,58 +11019,74 @@ async def create_sale_transaction(
 
 @api_router.get("/sales")
 async def list_sales(
+    response: Response,
     branch_id: Optional[str] = Query(None),
     client_id: Optional[str] = Query(None),
     status_filter: Optional[str] = Query(None, alias="status"),
     search: Optional[str] = Query(None),
-    limit: int = Query(50, ge=1, le=200),
-    offset: int = Query(0, ge=0),
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=200),
+    offset: Optional[int] = Query(None, ge=0),
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Listar ventas históricas y en tiempo real con soporte multi-tenant y filtros.
+    Listar ventas históricas y en tiempo real (paginado en SQL y sin N+1).
     """
     verify_system_operational()
     biz_id, _ = _require_tenant_context(authorization)
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=50, max_limit=200)
 
-    # Intentar consulta PostgreSQL
+    # Intentar consulta PostgreSQL optimizada (3 queries totales en vez de 1 + 2N)
     try:
-        stmt = select(SaleModel).where(SaleModel.business_id == biz_id)
+        base_stmt = select(SaleModel).where(SaleModel.business_id == biz_id)
         if branch_id:
-            stmt = stmt.where(SaleModel.branch_id == branch_id)
+            base_stmt = base_stmt.where(SaleModel.branch_id == branch_id)
         if client_id:
-            stmt = stmt.where(SaleModel.client_id == client_id)
+            base_stmt = base_stmt.where(SaleModel.client_id == client_id)
         if status_filter:
-            stmt = stmt.where(func.lower(SaleModel.status) == status_filter.lower())
+            base_stmt = base_stmt.where(func.lower(SaleModel.status) == status_filter.lower())
         if search:
             s_term = f"%{search.lower()}%"
-            stmt = stmt.where(or_(
+            base_stmt = base_stmt.where(or_(
                 func.lower(SaleModel.invoice_number).like(s_term),
                 func.lower(SaleModel.client_name).like(s_term)
             ))
-        stmt = stmt.order_by(SaleModel.created_at.desc()).limit(limit).offset(offset)
+
+        total_count = int((await db.execute(select(func.count()).select_from(base_stmt.subquery()))).scalar() or 0)
+        _set_pagination_headers(response, total_count, eff_page, eff_limit)
+
+        stmt = base_stmt.order_by(SaleModel.created_at.desc()).limit(eff_limit).offset(eff_offset)
         res = await db.execute(stmt)
         sales_rows = res.scalars().all()
 
-        results = []
-        for s in sales_rows:
-            # Obtener pagos asociados
-            p_res = await db.execute(select(SalePaymentModel).where(SalePaymentModel.sale_id == s.id))
-            payments = [{
-                "payment_method_id": p.payment_method_id,
-                "payment_method_label": p.payment_method_label,
-                "currency": p.currency,
-                "amount_usd": float(p.amount_usd),
-                "amount_tendered": float(p.amount_tendered),
-                "reference_code": p.reference_code
-            } for p in p_res.scalars().all()]
+        sale_ids = [s.id for s in sales_rows]
+        payments_by_sale: Dict[str, List[dict]] = {}
+        items_count_by_sale: Dict[str, int] = {}
 
-            # Contar items
-            i_cnt = await db.execute(select(func.count(SaleItemModel.id)).where(SaleItemModel.sale_id == s.id))
-            item_count = i_cnt.scalar() or 0
+        if sale_ids:
+            p_res = await db.execute(
+                select(SalePaymentModel).where(SalePaymentModel.sale_id.in_(sale_ids))
+            )
+            for p in p_res.scalars().all():
+                payments_by_sale.setdefault(p.sale_id, []).append({
+                    "payment_method_id": p.payment_method_id,
+                    "payment_method_label": p.payment_method_label,
+                    "currency": p.currency,
+                    "amount_usd": float(p.amount_usd),
+                    "amount_tendered": float(p.amount_tendered),
+                    "reference_code": p.reference_code
+                })
 
-            results.append({
+            cnt_res = await db.execute(
+                select(SaleItemModel.sale_id, func.count(SaleItemModel.id))
+                .where(SaleItemModel.sale_id.in_(sale_ids))
+                .group_by(SaleItemModel.sale_id)
+            )
+            items_count_by_sale = {sid: int(cnt or 0) for sid, cnt in cnt_res.all()}
+
+        results = [
+            {
                 "id": s.id,
                 "business_id": s.business_id,
                 "branch_id": s.branch_id,
@@ -10916,24 +11101,27 @@ async def list_sales(
                 "total_amount_bs": float(s.total_amount_bs or 0.0),
                 "exchange_rate": float(s.exchange_rate or 1.0),
                 "status": s.status,
-                "items_count": item_count,
-                "payments": payments,
+                "items_count": items_count_by_sale.get(s.id, 0),
+                "payments": payments_by_sale.get(s.id, []),
                 "created_at": s.created_at.isoformat() if s.created_at else None
-            })
+            }
+            for s in sales_rows
+        ]
 
-        if results:
+        if results or total_count == 0:
             return results
     except Exception:
         pass
 
-    # Fallback a memoria si la base de datos está vacía
+    # Fallback a memoria si la base de datos falla
     filtered = [s for s in sales_memory_db if s.get("business_id") == biz_id]
     if status_filter:
         filtered = [s for s in filtered if s.get("status", "").lower() == status_filter.lower()]
     if search:
         s_low = search.lower()
         filtered = [s for s in filtered if s_low in s.get("invoice_number", "").lower() or s_low in s.get("client_name", "").lower()]
-    return filtered[offset:offset+limit]
+    _set_pagination_headers(response, len(filtered), eff_page, eff_limit)
+    return filtered[eff_offset:eff_offset + eff_limit]
 
 
 @api_router.get("/sales/{sale_id}")
@@ -11211,17 +11399,33 @@ async def refund_sale_transaction(
 
 @api_router.get("/delivery-notes")
 async def list_delivery_notes(
+    response: Response,
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: Optional[int] = Query(None, ge=0),
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Listar Notas de Entrega / Despacho emitidas con respecto al business_id.
+    Listar Notas de Entrega / Despacho emitidas con respecto al business_id (paginado).
     """
     verify_system_operational()
     biz_id, _ = _require_tenant_context(authorization)
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=50)
 
     try:
-        res = await db.execute(select(DeliveryNoteModel).where(DeliveryNoteModel.business_id == biz_id).order_by(DeliveryNoteModel.created_at.desc()).limit(50))
+        total_count = int((await db.execute(
+            select(func.count(DeliveryNoteModel.id)).where(DeliveryNoteModel.business_id == biz_id)
+        )).scalar() or 0)
+        _set_pagination_headers(response, total_count, eff_page, eff_limit)
+
+        res = await db.execute(
+            select(DeliveryNoteModel)
+            .where(DeliveryNoteModel.business_id == biz_id)
+            .order_by(DeliveryNoteModel.created_at.desc())
+            .limit(eff_limit)
+            .offset(eff_offset)
+        )
         notes = res.scalars().all()
         return [{
             "id": dn.id,
@@ -11236,7 +11440,8 @@ async def list_delivery_notes(
             "created_at": dn.created_at.isoformat() if dn.created_at else None
         } for dn in notes]
     except Exception:
-        return delivery_notes_memory_db
+        _set_pagination_headers(response, len(delivery_notes_memory_db), eff_page, eff_limit)
+        return delivery_notes_memory_db[eff_offset:eff_offset + eff_limit]
 
 
 @api_router.post("/delivery-notes/{id}/void")
@@ -11269,17 +11474,35 @@ async def void_delivery_note(
 
 @api_router.get("/cash-sessions")
 async def list_cash_sessions_api(
+    response: Response,
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: Optional[int] = Query(None, ge=0),
     authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Consultar turnos y arqueos de caja registrados.
+    Consultar turnos y arqueos de caja registrados del negocio (paginado y aislado por tenant).
     """
     verify_system_operational()
+    biz_id, _ = _require_tenant_context(authorization)
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=30, unpaged_limit=30)
+
     try:
-        res = await db.execute(select(CashSessionModel).order_by(CashSessionModel.created_at.desc()).limit(30))
+        total_count = int((await db.execute(
+            select(func.count(CashSessionModel.id)).where(CashSessionModel.business_id == biz_id)
+        )).scalar() or 0)
+        _set_pagination_headers(response, total_count, eff_page, eff_limit)
+
+        res = await db.execute(
+            select(CashSessionModel)
+            .where(CashSessionModel.business_id == biz_id)
+            .order_by(CashSessionModel.created_at.desc())
+            .limit(eff_limit)
+            .offset(eff_offset)
+        )
         sessions = res.scalars().all()
-        if sessions:
+        if sessions or total_count == 0:
             return [{
                 "id": cs.id,
                 "business_id": cs.business_id,
@@ -11299,7 +11522,9 @@ async def list_cash_sessions_api(
             } for cs in sessions]
     except Exception:
         pass
-    return cash_sessions_db
+    mem_rows = [s for s in cash_sessions_db if s.get("business_id") == biz_id]
+    _set_pagination_headers(response, len(mem_rows), eff_page, eff_limit)
+    return mem_rows[eff_offset:eff_offset + eff_limit]
 
 
 # ==============================================================================

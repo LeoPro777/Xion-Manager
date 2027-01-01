@@ -32,6 +32,7 @@ import * as XLSX from 'xlsx';
 import { api, resolveImageUrl } from '../services/api';
 import { ProductInventory, Branch, ComboItem, CategoryItem, StockAdjustmentDTO, InventoryTransaction } from '../types';
 import { useCurrency } from '../utils/currency';
+import { PaginationBar } from '../components/PaginationBar';
 
 export const InventoryPage: React.FC = () => {
   const { baseCurrency, enabledCurrencies, baseMeta, formatBase, formatSecondaries, convertTo } = useCurrency();
@@ -46,6 +47,8 @@ export const InventoryPage: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
   const [stockStatusFilter, setStockStatusFilter] = useState<'ALL' | 'OPTIMAL' | 'LOW' | 'OUT'>('ALL');
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(25);
 
   // Modals
   const [showProductModal, setShowProductModal] = useState(false);
@@ -621,6 +624,12 @@ export const InventoryPage: React.FC = () => {
     return matchesSearch && matchesCategory && matchesBranch && matchesStatus;
   });
 
+  useEffect(() => {
+    setPage(1);
+  }, [searchTerm, categoryFilter, selectedBranch, stockStatusFilter]);
+
+  const paginatedItems = filteredItems.slice((page - 1) * pageSize, page * pageSize);
+
   // KPI calculations
   const totalProductsCount = items.length;
   const lowStockCount = items.filter(i => i.current_stock > 0 && i.current_stock <= i.min_stock_alert).length;
@@ -863,7 +872,7 @@ export const InventoryPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/60 font-medium">
-              {filteredItems.map((item) => {
+              {paginatedItems.map((item) => {
                 const margin = item.sale_price > 0 
                   ? (((item.sale_price - item.cost_price) / item.sale_price) * 100).toFixed(0) 
                   : '0';
@@ -989,11 +998,20 @@ export const InventoryPage: React.FC = () => {
               })}
             </tbody>
           </table>
+          <PaginationBar
+            page={page}
+            pageSize={pageSize}
+            totalItems={filteredItems.length}
+            itemLabel="productos"
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
         </div>
       ) : (
         /* Cards Grid View */
+        <div className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
-          {filteredItems.map((item) => {
+          {paginatedItems.map((item) => {
             const isOutOfStock = item.current_stock <= 0;
             const isLowStock = !isOutOfStock && item.current_stock <= item.min_stock_alert;
 
@@ -1095,6 +1113,17 @@ export const InventoryPage: React.FC = () => {
               </div>
             );
           })}
+        </div>
+        <div className="rounded-2xl overflow-hidden border border-slate-800">
+          <PaginationBar
+            page={page}
+            pageSize={pageSize}
+            totalItems={filteredItems.length}
+            itemLabel="productos"
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
+        </div>
         </div>
       )}
 
