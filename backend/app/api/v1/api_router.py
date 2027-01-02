@@ -647,68 +647,12 @@ async def update_exchange_rate(
             setting.tax_rate = payload.tax_rate
             setting.enable_taxes = payload.enable_taxes
             setting.auto_sync_pos = payload.auto_sync_pos
-            if payload.enable_pos_module is not None:
-                setting.enable_pos_module = bool(payload.enable_pos_module)
-            setting.currency_symbol = resolved_symbol
-            if denoms_dict is not None:
-                setting.cash_denominations = denoms_dict
-            setting.updated_at = datetime.utcnow()
-
-        # Sincronizar Caja Mobile real en cash_registers al activar/desactivar Módulo de Caja
         if payload.enable_pos_module is not None:
-            now_mob = datetime.utcnow()
-            mob_res = await db.execute(
-                select(CashRegisterModel).where(
-                    CashRegisterModel.business_id == biz_id,
-                    CashRegisterModel.register_type == "MOBILE",
-                )
-            )
-            mob_regs = mob_res.scalars().all()
-            if bool(payload.enable_pos_module):
-                if mob_regs:
-                    for mr in mob_regs:
-                        mr.is_active = True
-                        mr.updated_at = now_mob
-                        try:
-                            curr_users = json.loads(mr.allowed_user_ids) if mr.allowed_user_ids else []
-                        except Exception:
-                            curr_users = []
-                        if not curr_users and current_user:
-                            mr.allowed_user_ids = json.dumps([str(current_user.id)])
-                else:
-                    br_res = await db.execute(
-                        select(BranchModel.id)
-                        .where(BranchModel.business_id == biz_id)
-                        .order_by(BranchModel.created_at.asc())
-                        .limit(1)
-                    )
-                    primary_br_id = br_res.scalar_one_or_none()
-                    if primary_br_id:
-                        init_users = [str(current_user.id)] if current_user else []
-                        new_mob = CashRegisterModel(
-                            id=f"reg-mob-{uuid.uuid4().hex[:8]}",
-                            business_id=biz_id,
-                            branch_id=primary_br_id,
-                            name="Caja Mobile",
-                            register_type="MOBILE",
-                            hardware_uuid=f"MOBILE-POS-{biz_id[:8]}",
-                            is_active=True,
-                            allowed_user_ids=json.dumps(init_users),
-                            payment_methods=json.dumps([]),
-                            device_token="MOBILE_INTEGRATED",
-                            paired_at=now_mob,
-                            last_seen_at=now_mob,
-                            created_at=now_mob,
-                            updated_at=now_mob,
-                        )
-                        db.add(new_mob)
-            else:
-                for mr in mob_regs:
-                    mr.is_active = False
-                    mr.updated_at = now_mob
-                for r_mem in cash_registers_db:
-                    if r_mem.get("business_id") == biz_id and r_mem.get("register_type") == "MOBILE":
-                        r_mem["is_active"] = False
+            setting.enable_pos_module = bool(payload.enable_pos_module)
+        setting.currency_symbol = resolved_symbol
+        if denoms_dict is not None:
+            setting.cash_denominations = denoms_dict
+        setting.updated_at = datetime.utcnow()
 
         await db.commit()
         await db.refresh(setting)
@@ -2022,6 +1966,31 @@ async def complete_onboarding(
     user.branch_id = db_branch.id
     db.add(user)
 
+    # 4b. Crear la primera y única Caja Mobile activa y lista al iniciar el negocio por primera vez
+    existing_cr_count_res = await db.execute(
+        select(func.count()).select_from(CashRegisterModel).where(CashRegisterModel.business_id == biz.id)
+    )
+    if (existing_cr_count_res.scalar() or 0) == 0:
+        now_mob = datetime.utcnow()
+        first_mob = CashRegisterModel(
+            id=f"reg-mob-{uuid.uuid4().hex[:8]}",
+            business_id=biz.id,
+            branch_id=db_branch.id,
+            name="Caja Mobile 01",
+            register_type="MOBILE",
+            hardware_uuid=f"MOBILE-POS-{biz.id[:8]}",
+            is_active=True,
+            allowed_user_ids=json.dumps([str(user.id)]),
+            payment_methods=json.dumps([]),
+            device_token="MOBILE_INTEGRATED",
+            paired_at=now_mob,
+            last_seen_at=now_mob,
+            created_at=now_mob,
+            updated_at=now_mob,
+        )
+        db.add(first_mob)
+        await db.flush()
+
     # Sincronizar branches_db en memoria (incluyendo latitude y longitude reales)
     existing_mem_branch = next((b for b in branches_db if b.get("id") == db_branch.id), None)
     branch_mem_payload = {
@@ -2445,11 +2414,6 @@ def _parse_json_str_list(raw: Any) -> list[str]:
 
 async def _get_authorized_mobile_registers(db: AsyncSession, business_id: Optional[str], user_id: str) -> list[CashRegisterModel]:
     if not business_id:
-        return []
-    pos_cfg_res = await db.execute(
-        select(SystemSettingsModel.enable_pos_module).where(SystemSettingsModel.business_id == business_id).limit(1)
-    )
-    if not bool(pos_cfg_res.scalar_one_or_none()):
         return []
     res = await db.execute(
         select(CashRegisterModel).where(

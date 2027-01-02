@@ -77,6 +77,7 @@ export const BranchesPage: React.FC = () => {
   const [showRegisterModal, setShowRegisterModal] = useState(false);
   const [editingRegister, setEditingRegister] = useState<CashRegister | null>(null);
   const [formRegName, setFormRegName] = useState('');
+  const [formRegType, setFormRegType] = useState<'MOBILE' | 'DESKTOP'>('MOBILE');
   const [formRegBranchId, setFormRegBranchId] = useState('');
   const [formRegHardwareUuid, setFormRegHardwareUuid] = useState('');
   const [formRegMethods, setFormRegMethods] = useState<string[]>(['CASH_USD', 'CASH_BS', 'PAGO_MOVIL', 'DEBIT_CARD']);
@@ -197,9 +198,10 @@ export const BranchesPage: React.FC = () => {
     if (register) {
       setEditingRegister(register);
       setFormRegName(register.name);
+      setFormRegType(register.register_type === 'MOBILE' ? 'MOBILE' : 'DESKTOP');
       setFormRegBranchId(register.branch_id);
       setFormRegHardwareUuid(register.hardware_uuid || '');
-      setFormRegMethods(register.payment_methods || ['CASH_USD', 'CASH_BS']);
+      setFormRegMethods(register.payment_methods || []);
       setFormRegUsers(register.allowed_user_ids || []);
       setFormRegLat((register.latitude || 10.6417).toString());
       setFormRegLng((register.longitude || -71.6125).toString());
@@ -208,10 +210,11 @@ export const BranchesPage: React.FC = () => {
       setEditingRegister(null);
       const bId = defaultBranchId || (branches.length > 0 ? branches[0].id : 'branch-1');
       const bObj = branches.find(b => b.id === bId);
-      setFormRegName(`Caja 0${cashRegisters.length + 1} - Terminal POS`);
+      setFormRegType('MOBILE');
+      setFormRegName(`Caja Mobile 0${cashRegisters.length + 1}`);
       setFormRegBranchId(bId);
-      setFormRegHardwareUuid(`HW-POS-${Math.floor(1000 + Math.random() * 9000)}-${Date.now().toString().slice(-4)}`);
-      setFormRegMethods(['CASH_USD', 'CASH_BS', 'PAGO_MOVIL', 'DEBIT_CARD']);
+      setFormRegHardwareUuid(`MOBILE-POS-${Math.floor(1000 + Math.random() * 9000)}`);
+      setFormRegMethods(availablePaymentMethods.filter(m => m.is_active).map(m => m.code));
       setFormRegUsers(users.slice(0, 2).map(u => u.id));
       setFormRegLat((bObj?.latitude || 10.6417).toString());
       setFormRegLng((bObj?.longitude || -71.6125).toString());
@@ -228,6 +231,7 @@ export const BranchesPage: React.FC = () => {
 
     const payload: Partial<CashRegister> = {
       name: formRegName,
+      register_type: formRegType,
       branch_id: formRegBranchId,
       hardware_uuid: formRegHardwareUuid,
       payment_methods: formRegMethods,
@@ -1539,6 +1543,56 @@ export const BranchesPage: React.FC = () => {
             </div>
 
             <form onSubmit={handleSaveRegister} className="space-y-3.5 text-xs">
+              {/* Tipo de Caja: Mobile o Física */}
+              <div>
+                <label className="block text-slate-400 font-semibold mb-1.5">Tipo de Caja *</label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormRegType('MOBILE');
+                      if (!editingRegister) {
+                        setFormRegName(`Caja Mobile 0${cashRegisters.length + 1}`);
+                        setFormRegHardwareUuid(`MOBILE-POS-${Math.floor(1000 + Math.random() * 9000)}`);
+                      }
+                    }}
+                    className={`p-3 rounded-xl border text-left transition flex items-start gap-2.5 ${
+                      formRegType === 'MOBILE'
+                        ? 'bg-[#FF7315]/15 border-[#FF7315] text-white'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <Smartphone className={`w-4 h-4 mt-0.5 shrink-0 ${formRegType === 'MOBILE' ? 'text-[#FF7315]' : 'text-slate-500'}`} />
+                    <div>
+                      <div className="text-xs font-bold">Caja Mobile</div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">Cobra desde teléfono o web</div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFormRegType('DESKTOP');
+                      if (!editingRegister) {
+                        setFormRegName(`Caja 0${cashRegisters.length + 1} - Física`);
+                        setFormRegHardwareUuid(`HW-POS-${Math.floor(1000 + Math.random() * 9000)}-${Date.now().toString().slice(-4)}`);
+                      }
+                    }}
+                    className={`p-3 rounded-xl border text-left transition flex items-start gap-2.5 ${
+                      formRegType === 'DESKTOP'
+                        ? 'bg-cyan-500/15 border-cyan-500 text-white'
+                        : 'bg-slate-900 border-slate-800 text-slate-400 hover:border-slate-700'
+                    }`}
+                  >
+                    <Monitor className={`w-4 h-4 mt-0.5 shrink-0 ${formRegType === 'DESKTOP' ? 'text-cyan-400' : 'text-slate-500'}`} />
+                    <div>
+                      <div className="text-xs font-bold">Caja Física</div>
+                      <div className="text-[10px] text-slate-400 mt-0.5">Equipo de escritorio TRIAK</div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <label className="block text-slate-400 font-semibold mb-1">Nombre / Identificador de la Caja *</label>
                 <input

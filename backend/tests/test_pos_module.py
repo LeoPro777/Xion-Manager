@@ -115,19 +115,25 @@ async def test_pos_module_toggle_session_supervisor_and_sale(async_session: Asyn
 
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
-            # 1. Por defecto enable_pos_module=False -> 'pos' NO debe aparecer en /users/me ni /auth/permissions
+            # 1. Sin Caja Mobile asignada -> 'pos' NO aparece en /users/me
             r_me_off = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {cashier_token}"})
             assert r_me_off.status_code == 200, r_me_off.text
             assert "pos" not in r_me_off.json()["access"]["allowed_modules"]
 
-            # 2. Dueño activa enable_pos_module=True -> auto-crea Caja Mobile en /cash-registers
-            r_toggle = await client.put(
-                "/api/v1/settings/exchange-rate",
+            # 2. Dueño crea una Caja Mobile (register_type='MOBILE') desde Sucursales -> siempre activa sin switch global
+            r_create_mob = await client.post(
+                "/api/v1/cash-registers",
                 headers={"Authorization": f"Bearer {owner_token}"},
-                json={"enable_pos_module": True},
+                json={
+                    "branch_id": "br-pos-1",
+                    "name": "Caja Mobile 01",
+                    "register_type": "MOBILE",
+                    "allowed_user_ids": ["usr-pos-owner"],
+                    "payment_methods": ["efectivo_usd", "pago_movil"],
+                },
             )
-            assert r_toggle.status_code == 200, r_toggle.text
-            assert r_toggle.json().get("enable_pos_module") is True
+            assert r_create_mob.status_code == 201, r_create_mob.text
+            assert r_create_mob.json().get("register_type") == "MOBILE"
 
             # Verificar que Caja Mobile aparece en /cash-registers (Sucursales)
             r_regs = await client.get("/api/v1/cash-registers", headers={"Authorization": f"Bearer {owner_token}"})
