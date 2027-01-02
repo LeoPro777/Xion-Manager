@@ -11707,18 +11707,6 @@ async def refund_sale_transaction(
     4. Si la venta tuvo pagos a CREDITO, revierte la deuda en 'client_receivables_ledger'.
     """
     verify_system_operational()
-    now_dt = datetime.utcnow()
-
-    try:
-        s_res = await db.execute(select(SaleModel).where(SaleModel.id == sale_id))
-        sale = s_res.scalar_one_or_none()
-        if not sale:
-            raise HTTPException(status_code=404, detail="Venta no encontrada.")
-
-        if sale.status == "refunded":
-            raise HTTPException(status_code=400, detail="Esta venta ya ha sido reembolsada previamente.")
-
-        sale.status = "refunded"
         sale.updated_at = now_dt
 
         # Registrar Return
