@@ -1025,24 +1025,8 @@ export const PosPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Quick Session + Held Sales Pills */}
-            <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/20 text-[11px]">
-              {activeSession ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/20 font-medium">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span>Caja abierta</span>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowOpenSessionModal(true)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/30 hover:bg-black/40 font-semibold"
-                >
-                  <Lock className="w-3 h-3" />
-                  <span>Abrir caja</span>
-                </button>
-              )}
-
+            {/* Held Sales Pill (Apertura/Cierre se gestiona exclusivamente en Panel de Caja) */}
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/20 text-[11px]">
               <button
                 type="button"
                 onClick={() => {

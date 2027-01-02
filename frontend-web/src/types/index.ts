@@ -36,6 +36,10 @@ export interface SystemSettings {
   enable_taxes: boolean;
   auto_sync_pos: boolean;
   enable_pos_module?: boolean;
+  cash_advance_enabled?: boolean;
+  cash_advance_commission_type?: 'none' | 'percentage' | 'fixed';
+  cash_advance_commission_value?: number;
+  cash_advance_require_supervisor?: boolean;
   currency_symbol: string;
   cash_denominations?: Record<string, number[]>;
   updated_at: string;

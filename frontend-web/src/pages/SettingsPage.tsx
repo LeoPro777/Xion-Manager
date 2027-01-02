@@ -58,6 +58,10 @@ export const SettingsPage: React.FC = () => {
   const [taxRate, setTaxRate] = useState<string>('16');
   const [enableTaxes, setEnableTaxes] = useState<boolean>(true);
   const [autoSync, setAutoSync] = useState<boolean>(true);
+  const [caEnabled, setCaEnabled] = useState<boolean>(true);
+  const [caCommissionType, setCaCommissionType] = useState<'none' | 'percentage' | 'fixed'>('percentage');
+  const [caCommissionValue, setCaCommissionValue] = useState<string>('0');
+  const [caRequireSupervisor, setCaRequireSupervisor] = useState<boolean>(false);
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -104,6 +108,10 @@ export const SettingsPage: React.FC = () => {
         setTaxRate(String(cfg.tax_rate ?? 16));
         setEnableTaxes(Boolean(cfg.enable_taxes));
         setAutoSync(Boolean(cfg.auto_sync_pos));
+        setCaEnabled(cfg.cash_advance_enabled !== false);
+        setCaCommissionType((cfg.cash_advance_commission_type as any) || 'percentage');
+        setCaCommissionValue(String(cfg.cash_advance_commission_value ?? 0));
+        setCaRequireSupervisor(Boolean(cfg.cash_advance_require_supervisor));
       })
       .catch(() => {
         setErrorMsg('No se pudieron cargar los ajustes.');
@@ -166,6 +174,10 @@ export const SettingsPage: React.FC = () => {
         tax_rate: parseFloat(taxRate) || 0,
         enable_taxes: enableTaxes,
         auto_sync_pos: autoSync,
+        cash_advance_enabled: caEnabled,
+        cash_advance_commission_type: caCommissionType,
+        cash_advance_commission_value: Math.max(0, parseFloat(caCommissionValue) || 0),
+        cash_advance_require_supervisor: caRequireSupervisor,
       });
       setSettings(updated);
       syncCurrencyStateFromSettings(updated);
@@ -415,6 +427,81 @@ export const SettingsPage: React.FC = () => {
               className="w-4 h-4 accent-[#FF7315] cursor-pointer"
             />
           </div>
+        </div>
+
+        {/* Avance de Efectivo (Canje de Métodos de Pago) */}
+        <div className="rounded-2xl bg-[#121214] border border-white/[0.08] p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-bold text-white">Avance de Efectivo (Canje de Métodos de Pago)</h2>
+              <p className="text-[11px] text-slate-400">
+                Configura comisiones y control de supervisor para entregar efectivo a cambio de pagos digitales.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={caEnabled}
+              onClick={() => setCaEnabled((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors shrink-0 ${
+                caEnabled ? 'bg-[#FF7315]' : 'bg-slate-700'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  caEnabled ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          {caEnabled && (
+            <div className="space-y-3 pt-2 border-t border-white/[0.06]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">Tipo de comisión</label>
+                  <select
+                    value={caCommissionType}
+                    onChange={(e) => setCaCommissionType(e.target.value as 'none' | 'percentage' | 'fixed')}
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-100"
+                  >
+                    <option value="none">Sin Comisión (0)</option>
+                    <option value="percentage">Porcentaje (%)</option>
+                    <option value="fixed">Monto Fijo ($)</option>
+                  </select>
+                </div>
+
+                {caCommissionType !== 'none' && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-400 mb-1">
+                      {caCommissionType === 'percentage' ? 'Comisión (%)' : 'Comisión Fija ($ USD)'}
+                    </label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={caCommissionValue}
+                      onChange={(e) => setCaCommissionValue(e.target.value)}
+                      className="w-full min-h-[42px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-white"
+                    />
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
+                <div>
+                  <div className="text-xs font-semibold text-slate-200">Exigir PIN / QR de supervisor</div>
+                  <div className="text-[11px] text-slate-500">Solicitar autorización antes de confirmar el canje</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={caRequireSupervisor}
+                  onChange={(e) => setCaRequireSupervisor(e.target.checked)}
+                  className="w-4 h-4 accent-[#FF7315] cursor-pointer"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         <button

@@ -9,9 +9,9 @@ import {
   CreditCard,
   DollarSign,
   KeyRound,
+  Lock,
   RefreshCw,
   ShieldCheck,
-  ShoppingBag,
   Smartphone,
   Wallet,
   X,
@@ -25,6 +25,8 @@ interface SellerDashboardPageProps {
   onNavigate?: (tab: string) => void;
 }
 
+type SupervisorActionType = 'OPEN_SESSION' | 'CLOSE_SESSION' | 'CASH_ADVANCE';
+
 function formatCrockfordInput(raw: string): string {
   const clean = raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   if (/^\d{1,4}$/.test(clean) && raw.indexOf('-') === -1) return clean;
@@ -34,7 +36,12 @@ function formatCrockfordInput(raw: string): string {
   return `${trimmed.slice(0, 4)}-${trimmed.slice(4, 8)}-${trimmed.slice(8)}`;
 }
 
-export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavigate }) => {
+function isCashPaymentMethod(pm: PaymentMethod): boolean {
+  const c = String(pm.code || '').toUpperCase();
+  return c.includes('EFECTIVO') || c.includes('CASH');
+}
+
+export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
   const { baseCurrency, enabledCurrencies, exchangeRates, formatBase, formatIn } = useCurrency();
 
   const [loading, setLoading] = useState(true);
@@ -51,6 +58,21 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
     session: any | null;
     by_method: Record<string, { code: string; total_usd: number; total_bs: number; count: number }>;
     totals: { total_usd: number; total_bs: number };
+    cash_advances_summary?: {
+      count: number;
+      total_cash_usd: number;
+      total_cash_ves: number;
+      total_exchanged_usd: number;
+      total_commission_usd: number;
+      total_received_usd: number;
+      by_payment_method: Record<string, number>;
+    };
+    cash_advance_config?: {
+      enabled: boolean;
+      commission_type: 'none' | 'percentage' | 'fixed';
+      commission_value: number;
+      require_supervisor: boolean;
+    };
   }>({
     active: false,
     session: null,
@@ -64,12 +86,27 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
   const [openingBs, setOpeningBs] = useState<string>('0');
   const [openingCop, setOpeningCop] = useState<string>('0');
 
-  // Modal 2: Contar Billetes por Denominación
+  // Modal 1B: Cierre de Caja
+  const [showCloseModal, setShowCloseModal] = useState(false);
+  const [closingUsd, setClosingUsd] = useState<string>('0');
+  const [closingBs, setClosingBs] = useState<string>('0');
+  const [closingNotes, setClosingNotes] = useState<string>('');
+
+  // Modal 2: Contar Billetes por Denominación (Apertura)
   const [billCounterCurrency, setBillCounterCurrency] = useState<CurrencyCode | null>(null);
   const [billCounts, setBillCounts] = useState<Record<number, number>>({});
 
-  // Modal 3: Autorización de Supervisor (QR / Código Crockford / PIN)
-  const [showSupervisorModal, setShowSupervisorModal] = useState(false);
+  // Modal 3: Avance de Efectivo (Canje de Métodos de Pago)
+  const [showAdvanceModal, setShowAdvanceModal] = useState(false);
+  const [caCurrency, setCaCurrency] = useState<'USD' | 'VES'>('USD');
+  const [caBillCounts, setCaBillCounts] = useState<Record<number, number>>({});
+  const [caMethodId, setCaMethodId] = useState<string>('');
+  const [caReference, setCaReference] = useState<string>('');
+  const [caNotes, setCaNotes] = useState<string>('');
+  const [submittingAdvance, setSubmittingAdvance] = useState(false);
+
+  // Modal 4: Autorización de Supervisor (QR / Código Crockford / PIN)
+  const [supervisorAction, setSupervisorAction] = useState<SupervisorActionType | null>(null);
   const [supCode, setSupCode] = useState('');
   const [supError, setSupError] = useState('');
   const [verifyingSup, setVerifyingSup] = useState(false);
@@ -119,7 +156,6 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
     loadData(false);
   }, []);
 
-  // Filtrar estrictamente los métodos de pago activos del sistema (monedas activas + caja asignada)
   const visibleMethods = useMemo(() => {
     const allowedCodes: string[] = Array.isArray(mobileRegister?.payment_methods)
       ? mobileRegister.payment_methods.map((c: string) => String(c).toLowerCase())
@@ -135,7 +171,17 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
     });
   }, [paymentMethods, activeCurrencies, mobileRegister]);
 
-  // Fecha formateada en español
+  // Métodos digitales (NO efectivo) para entrada de Avance de Efectivo
+  const digitalInputMethods = useMemo(
+    () => visibleMethods.filter((pm) => !isCashPaymentMethod(pm)),
+    [visibleMethods]
+  );
+
+  const selectedDigitalMethod = useMemo(
+    () => digitalInputMethods.find((m) => m.code === caMethodId) || digitalInputMethods[0] || null,
+    [digitalInputMethods, caMethodId]
+  );
+
   const formattedNow = useMemo(() => {
     const d = new Date();
     const datePart = d.toLocaleDateString('es-VE', {
@@ -147,6 +193,81 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
     const timePart = d.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit', hour12: true });
     return `${datePart.charAt(0).toUpperCase() + datePart.slice(1)} · ${timePart}`;
   }, []);
+
+  const vesRate = Number(exchangeRates.VES || 36.5);
+  const copRate = Number(exchangeRates.COP || 4200);
+  const advCfg = summary.cash_advance_config || {
+    enabled: true,
+    commission_type: 'percentage' as const,
+    commission_value: 0,
+    require_supervisor: false,
+  };
+
+  // Cálculos en vivo para Modal de Avance de Efectivo
+  const caCashAmount = useMemo(
+    () => Object.entries(caBillCounts).reduce((acc, [d, q]) => acc + Number(d) * (Number(q) || 0), 0),
+    [caBillCounts]
+  );
+
+  const caAvailableCash = useMemo(() => {
+    if (!summary.session) return 0;
+    return caCurrency === 'USD'
+      ? Number(summary.session.expected_cash_usd ?? summary.session.opening_balance_usd ?? 0)
+      : Number(summary.session.expected_cash_ves ?? summary.session.opening_balance_bs ?? 0);
+  }, [summary.session, caCurrency]);
+
+  const caInsufficientFunds = caCashAmount > caAvailableCash + 1e-6;
+
+  const caCalc = useMemo(() => {
+    const cashUsd = caCurrency === 'USD' ? caCashAmount : caCashAmount / (vesRate || 1);
+    let commCash = 0;
+    let commUsd = 0;
+    const rateVal = Number(advCfg.commission_value || 0);
+    if (advCfg.commission_type === 'percentage' && rateVal > 0) {
+      commCash = Number((caCashAmount * (rateVal / 100)).toFixed(2));
+      commUsd = caCurrency === 'USD' ? commCash : Number((commCash / (vesRate || 1)).toFixed(2));
+    } else if (advCfg.commission_type === 'fixed' && rateVal > 0 && caCashAmount > 0) {
+      commUsd = Number(rateVal.toFixed(2));
+      commCash = caCurrency === 'USD' ? commUsd : Number((commUsd * vesRate).toFixed(2));
+    }
+    const receivedUsd = Number((cashUsd + commUsd).toFixed(2));
+    const pmCurr = (selectedDigitalMethod?.currency || 'VES').toUpperCase();
+    let receivedAmount = receivedUsd;
+    if (pmCurr === caCurrency) receivedAmount = Number((caCashAmount + commCash).toFixed(2));
+    else if (pmCurr === 'VES') receivedAmount = Number((receivedUsd * vesRate).toFixed(2));
+    else if (pmCurr === 'COP') receivedAmount = Math.round(receivedUsd * copRate);
+    return { commCash, commUsd, receivedUsd, receivedAmount, pmCurr };
+  }, [caCashAmount, caCurrency, vesRate, copRate, advCfg, selectedDigitalMethod]);
+
+  const openAdvanceModal = () => {
+    const defaultCurr: 'USD' | 'VES' = activeCurrencies.includes('USD') ? 'USD' : 'VES';
+    setCaCurrency(defaultCurr);
+    const init: Record<number, number> = {};
+    (cashDenoms[defaultCurr] || []).forEach((d) => {
+      init[d] = 0;
+    });
+    setCaBillCounts(init);
+    setCaMethodId(digitalInputMethods[0]?.code || '');
+    setCaReference('');
+    setCaNotes('');
+    setShowAdvanceModal(true);
+  };
+
+  const handleSwitchCaCurrency = (curr: 'USD' | 'VES') => {
+    setCaCurrency(curr);
+    const init: Record<number, number> = {};
+    (cashDenoms[curr] || []).forEach((d) => {
+      init[d] = 0;
+    });
+    setCaBillCounts(init);
+  };
+
+  const openCloseModal = () => {
+    setClosingUsd(String(Number(summary.session?.expected_cash_usd ?? 0).toFixed(2)));
+    setClosingBs(String(Number(summary.session?.expected_cash_ves ?? 0).toFixed(2)));
+    setClosingNotes('');
+    setShowCloseModal(true);
+  };
 
   const renderMethodIcon = (pm: PaymentMethod) => {
     const code = (pm.code || '').toUpperCase();
@@ -185,7 +306,7 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
     );
   };
 
-  // Abrir contador de billetes para una moneda
+  // Contador de billetes (Apertura)
   const openBillCounter = (curr: CurrencyCode) => {
     const denoms = cashDenoms[curr] || [];
     const init: Record<number, number> = {};
@@ -209,12 +330,53 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
     setBillCounterCurrency(null);
   };
 
-  // Paso 2 -> Paso 3 (Solicitar Autorización de Supervisor)
-  const handleProceedToSupervisorAuth = (e: React.FormEvent) => {
+  // Enviar Avance de Efectivo
+  const submitCashAdvance = async (supervisorName?: string, supervisorCode?: string) => {
+    if (!selectedDigitalMethod) {
+      showToast('Selecciona un método digital de entrada.', 'error');
+      return;
+    }
+    setSubmittingAdvance(true);
+    try {
+      const breakdown: Record<string, number> = {};
+      Object.entries(caBillCounts).forEach(([k, v]) => {
+        if (v > 0) breakdown[k] = v;
+      });
+      await api.createCashAdvance({
+        branch_id: mobileRegister?.branch_id,
+        cash_session_id: summary.session?.id,
+        cash_currency: caCurrency,
+        bill_breakdown: breakdown,
+        payment_method_id: selectedDigitalMethod.code,
+        payment_method_label: selectedDigitalMethod.name,
+        payment_currency: selectedDigitalMethod.currency,
+        exchange_rate_snapshot: vesRate,
+        reference_code: caReference.trim(),
+        notes: caNotes.trim() || undefined,
+        supervisor_name: supervisorName,
+        supervisor_code: supervisorCode,
+      });
+      setShowAdvanceModal(false);
+      setSupervisorAction(null);
+      showToast('Avance de Efectivo registrado correctamente.', 'success');
+      await loadData(true);
+    } catch (err: any) {
+      showToast(err?.message || 'No se pudo registrar el Avance de Efectivo.', 'error');
+    } finally {
+      setSubmittingAdvance(false);
+    }
+  };
+
+  const handleConfirmAdvanceClick = (e: React.FormEvent) => {
     e.preventDefault();
-    setSupCode('');
-    setSupError('');
-    setShowSupervisorModal(true);
+    if (caCashAmount <= 0 || caInsufficientFunds || !caReference.trim() || !selectedDigitalMethod) return;
+    if (advCfg.require_supervisor) {
+      setSupCode('');
+      setSupError('');
+      setSupervisorAction('CASH_ADVANCE');
+    } else {
+      submitCashAdvance();
+    }
   };
 
   // Cámara QR Scanner para Carnet de Supervisor
@@ -252,11 +414,11 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
             if (codes && codes.length > 0 && codes[0].rawValue) {
               const rawVal = String(codes[0].rawValue);
               stopQrScanner();
-              await verifyAndOpenSession(rawVal);
+              await verifyAndExecuteAction(rawVal);
               return;
             }
           } catch {
-            // continuar escaneando
+            // seguir escaneando
           }
           if (streamRef.current) requestAnimationFrame(scanLoop);
         };
@@ -277,7 +439,7 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
     };
   }, []);
 
-  const verifyAndOpenSession = async (rawCredential?: string) => {
+  const verifyAndExecuteAction = async (rawCredential?: string) => {
     const codeToVerify = (rawCredential ?? supCode).trim();
     if (!codeToVerify) {
       setSupError('Ingresa el código de 10 caracteres, PIN de 4 dígitos o escanea el QR.');
@@ -286,42 +448,61 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
     setVerifyingSup(true);
     setSupError('');
     try {
+      const actionMap: Record<SupervisorActionType, string> = {
+        OPEN_SESSION: 'CASH_SESSION_OPEN',
+        CLOSE_SESSION: 'CASH_SESSION_CLOSE',
+        CASH_ADVANCE: 'CASH_ADVANCE',
+      };
       const authRes = await api.verifySupervisorAuthCode({
         code: codeToVerify,
-        actionRequired: 'CASH_SESSION_OPEN',
-        reason: `Apertura de caja: $${Number(openingUsd || 0).toFixed(2)} USD y Bs ${Number(openingBs || 0).toFixed(2)}`,
+        actionRequired: supervisorAction ? actionMap[supervisorAction] : 'SUPERVISOR_OVERRIDE',
       });
       if (!authRes.authorized) {
         setSupError(authRes.detail || 'Credencial de supervisor inválida o revocada.');
         return;
       }
 
-      await api.openCashSession({
-        branch_id: mobileRegister?.branch_id,
-        cash_register_id: mobileRegister?.id,
-        opening_balance_usd: parseFloat(openingUsd) || 0,
-        opening_balance_bs: parseFloat(openingBs) || 0,
-      });
-
-      setShowSupervisorModal(false);
-      setShowOpenModal(false);
-      showToast(`Caja abierta (Autorizó: ${authRes.supervisor_name || 'Supervisor'})`, 'success');
-      await loadData(true);
+      if (supervisorAction === 'OPEN_SESSION') {
+        await api.openCashSession({
+          branch_id: mobileRegister?.branch_id,
+          cash_register_id: mobileRegister?.id,
+          opening_balance_usd: parseFloat(openingUsd) || 0,
+          opening_balance_bs: parseFloat(openingBs) || 0,
+        });
+        setSupervisorAction(null);
+        setShowOpenModal(false);
+        showToast(`Caja abierta (Autorizó: ${authRes.supervisor_name || 'Supervisor'})`, 'success');
+        await loadData(true);
+      } else if (supervisorAction === 'CLOSE_SESSION') {
+        await api.closeCashSession({
+          branch_id: mobileRegister?.branch_id,
+          session_id: summary.session?.id,
+          closing_balance_usd: parseFloat(closingUsd) || 0,
+          closing_balance_bs: parseFloat(closingBs) || 0,
+          notes: closingNotes.trim() || undefined,
+        });
+        setSupervisorAction(null);
+        setShowCloseModal(false);
+        showToast(`Caja cerrada (Autorizó: ${authRes.supervisor_name || 'Supervisor'})`, 'success');
+        await loadData(true);
+      } else if (supervisorAction === 'CASH_ADVANCE') {
+        await submitCashAdvance(authRes.supervisor_name, codeToVerify);
+      }
     } catch (err: any) {
-      setSupError(err?.message || 'No se pudo abrir la caja.');
+      setSupError(err?.message || 'No se pudo completar la operación.');
     } finally {
       setVerifyingSup(false);
     }
   };
 
-  const vesRate = Number(exchangeRates.VES || 1);
+  const advSummary = summary.cash_advances_summary;
 
   return (
     <div className="w-full max-w-3xl mx-auto pb-8 space-y-4">
       {/* Toast */}
       {toast && (
         <div
-          className={`fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl border text-xs font-semibold shadow-2xl flex items-center gap-2 max-w-[92vw] ${
+          className={`fixed top-16 left-1/2 -translate-x-1/2 z-[90] px-4 py-2.5 rounded-xl border text-xs font-semibold shadow-2xl flex items-center gap-2 max-w-[92vw] ${
             toast.type === 'error'
               ? 'bg-rose-950/95 border-rose-500/40 text-rose-200'
               : toast.type === 'warning'
@@ -355,7 +536,7 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
         </button>
       </div>
 
-      {/* Barra de Estado y Apertura de Caja */}
+      {/* Barra de Estado y Apertura / Cierre de Caja (MISMO BOTÓN) + Avance de Efectivo */}
       <div className="rounded-2xl bg-[#121214] border border-white/[0.08] p-3 flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex items-center gap-2 text-xs font-semibold">
           <span
@@ -381,23 +562,26 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
           ) : (
             <button
               type="button"
-              onClick={() => onNavigate?.('pos')}
-              className="min-h-[44px] px-4 rounded-xl bg-[#FF7315] hover:bg-[#e5630c] text-white text-xs font-bold inline-flex items-center gap-1.5 transition active:scale-95"
+              onClick={openCloseModal}
+              className="min-h-[44px] px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold inline-flex items-center gap-1.5 transition active:scale-95"
             >
-              <ShoppingBag className="w-4 h-4" />
-              <span>Ir a Vender</span>
+              <Lock className="w-3.5 h-3.5" />
+              <span>Cerrar Caja</span>
             </button>
           )}
 
-          <button
-            type="button"
-            disabled={!summary.active}
-            onClick={() => showToast('Avance de efectivo disponible durante turno activo.', 'warning')}
-            className="min-h-[44px] px-3.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-slate-700 disabled:opacity-40 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition"
-          >
-            <ArrowLeftRight className="w-3.5 h-3.5 text-[#FF7315]" />
-            <span>Avance de Efectivo</span>
-          </button>
+          {advCfg.enabled && (
+            <button
+              type="button"
+              disabled={!summary.active}
+              title={!summary.active ? 'Abre la caja primero para registrar un Avance de Efectivo' : 'Avance de Efectivo'}
+              onClick={openAdvanceModal}
+              className="min-h-[44px] px-3.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-[#FF7315]/50 disabled:opacity-40 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+            >
+              <ArrowLeftRight className="w-3.5 h-3.5 text-[#FF7315]" />
+              <span>Avance de Efectivo</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -448,6 +632,30 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
         </div>
       )}
 
+      {/* Bloque Dedicado: Avances de Efectivo (Separado de Ventas) */}
+      {advSummary && advSummary.count > 0 && (
+        <div className="rounded-2xl bg-[#121214] border border-[#FF7315]/25 p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-[#FF7315]/15 text-[#FF7315] flex items-center justify-center shrink-0">
+              <ArrowLeftRight className="w-4 h-4" />
+            </div>
+            <div>
+              <div className="font-bold text-white">Avances de Efectivo ({advSummary.count})</div>
+              <div className="text-[11px] text-slate-400">
+                Canjeado: ${advSummary.total_exchanged_usd.toFixed(2)} · Comisión: $
+                {advSummary.total_commission_usd.toFixed(2)}
+              </div>
+            </div>
+          </div>
+          <div className="text-right font-mono">
+            <div className="text-[10px] text-slate-500 uppercase">Ingreso por Servicio</div>
+            <div className="text-sm font-bold text-emerald-400">
+              +${advSummary.total_commission_usd.toFixed(2)}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Tarjeta de Totales Globales */}
       <div className="rounded-2xl bg-[#121214] border border-white/[0.08] p-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -485,7 +693,12 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
       {showOpenModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
           <form
-            onSubmit={handleProceedToSupervisorAuth}
+            onSubmit={(e) => {
+              e.preventDefault();
+              setSupCode('');
+              setSupError('');
+              setSupervisorAction('OPEN_SESSION');
+            }}
             className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#121214] border border-white/10 p-5 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-start justify-between gap-2">
@@ -505,7 +718,6 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
             </div>
 
             <div className="space-y-3">
-              {/* Efectivo Inicial USD */}
               {activeCurrencies.includes('USD') && (
                 <div className="rounded-2xl bg-slate-950/70 border border-white/[0.08] p-3.5 space-y-2">
                   <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-300">
@@ -534,7 +746,6 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
                 </div>
               )}
 
-              {/* Efectivo Inicial VES */}
               {activeCurrencies.includes('VES') && (
                 <div className="rounded-2xl bg-slate-950/70 border border-white/[0.08] p-3.5 space-y-2">
                   <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-300">
@@ -563,7 +774,6 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
                 </div>
               )}
 
-              {/* Efectivo Inicial COP (si está activa) */}
               {activeCurrencies.includes('COP') && (
                 <div className="rounded-2xl bg-slate-950/70 border border-white/[0.08] p-3.5 space-y-2">
                   <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-300">
@@ -619,7 +829,121 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
       )}
 
       {/* =================================================================
-          MODAL 2: CONTAR BILLETES POR DENOMINACIÓN CONFIGURADA
+          MODAL 1B: CIERRE DE CAJA (ARQUEO + AVANCES DE EFECTIVO)
+      ================================================================= */}
+      {showCloseModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              setSupCode('');
+              setSupError('');
+              setSupervisorAction('CLOSE_SESSION');
+            }}
+            className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#121214] border border-white/10 p-5 space-y-4 max-h-[90vh] overflow-y-auto"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-white">Cierre de Caja</h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Verifica el efectivo contado en gaveta y concilia los avances del turno.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCloseModal(false)}
+                className="p-2 text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-slate-950/70 border border-white/[0.08] p-3.5 space-y-1.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-400">Esperado Efectivo USD:</span>
+                <span className="font-mono font-bold text-white">
+                  ${Number(summary.session?.expected_cash_usd ?? 0).toFixed(2)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400">Esperado Efectivo Bs.:</span>
+                <span className="font-mono font-bold text-white">
+                  Bs {Number(summary.session?.expected_cash_ves ?? 0).toFixed(2)}
+                </span>
+              </div>
+              {advSummary && advSummary.count > 0 && (
+                <div className="pt-2 mt-2 border-t border-white/[0.06] space-y-1">
+                  <div className="text-[11px] font-bold text-[#FF9248]">
+                    Avances de Efectivo ({advSummary.count} operaciones)
+                  </div>
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-slate-400">Total canjeado:</span>
+                    <span className="font-mono text-slate-200">${advSummary.total_exchanged_usd.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-slate-400">Ingreso por Servicio / Comisión:</span>
+                    <span className="font-mono text-emerald-400">+${advSummary.total_commission_usd.toFixed(2)}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Contado USD ($)</label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={closingUsd}
+                  onChange={(e) => setClosingUsd(e.target.value.replace(/[^0-9.]/g, ''))}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-right font-mono font-bold text-sm text-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-slate-400 mb-1">Contado Bs.</label>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={closingBs}
+                  onChange={(e) => setClosingBs(e.target.value.replace(/[^0-9.]/g, ''))}
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-right font-mono font-bold text-sm text-white"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-400 mb-1">Observaciones (Opcional)</label>
+              <input
+                type="text"
+                value={closingNotes}
+                onChange={(e) => setClosingNotes(e.target.value)}
+                placeholder="Nota de cierre del turno..."
+                className="w-full min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => setShowCloseModal(false)}
+                className="min-h-[44px] px-4 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="min-h-[44px] px-5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold inline-flex items-center gap-1.5"
+              >
+                <ShieldCheck className="w-4 h-4" />
+                <span>Cerrar Turno</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* =================================================================
+          MODAL 2: CONTAR BILLETES POR DENOMINACIÓN CONFIGURADA (APERTURA)
       ================================================================= */}
       {billCounterCurrency && (
         <div className="fixed inset-0 z-[60] bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
@@ -707,9 +1031,252 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
       )}
 
       {/* =================================================================
-          MODAL 3: AUTORIZAR APERTURA DE CAJA (SUPERVISOR QR / CROCKFORD / PIN)
+          MODAL 3: AVANCE DE EFECTIVO (CANJE DE MÉTODOS DE PAGO)
       ================================================================= */}
-      {showSupervisorModal && (
+      {showAdvanceModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <form
+            onSubmit={handleConfirmAdvanceClick}
+            className="w-full sm:max-w-2xl rounded-t-3xl sm:rounded-2xl bg-[#121214] border border-white/10 p-5 space-y-4 max-h-[92vh] overflow-y-auto"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h2 className="text-base font-bold text-white flex items-center gap-2">
+                  <ArrowLeftRight className="w-4 h-4 text-[#FF7315]" />
+                  <span>Avance de Efectivo</span>
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Canje de Métodos de Pago — Registra la salida exacta de billetes y el ingreso en el método digital.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAdvanceModal(false)}
+                className="p-2 text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Columna Izquierda: Moneda de Salida + Billetes a Entregar */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase text-slate-300">
+                    1. MONEDA DE SALIDA (EFECTIVO)
+                  </span>
+                  <span className="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-300">
+                    Disponible:{' '}
+                    {caCurrency === 'USD'
+                      ? `$${caAvailableCash.toFixed(2)}`
+                      : `Bs ${caAvailableCash.toFixed(2)}`}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  {activeCurrencies.includes('USD') && (
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchCaCurrency('USD')}
+                      className={`min-h-[44px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                        caCurrency === 'USD'
+                          ? 'bg-[#FF7315] border-[#FF7315] text-white'
+                          : 'bg-slate-950 border-slate-800 text-slate-300'
+                      }`}
+                    >
+                      <Banknote className="w-4 h-4" />
+                      <span>Efectivo USD ($)</span>
+                    </button>
+                  )}
+                  {activeCurrencies.includes('VES') && (
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchCaCurrency('VES')}
+                      className={`min-h-[44px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition ${
+                        caCurrency === 'VES'
+                          ? 'bg-[#FF7315] border-[#FF7315] text-white'
+                          : 'bg-slate-950 border-slate-800 text-slate-300'
+                      }`}
+                    >
+                      <Banknote className="w-4 h-4" />
+                      <span>Efectivo Bs.</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="text-[11px] font-bold uppercase text-slate-300 pt-1">
+                  2. BILLETES A ENTREGAR
+                </div>
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                  {(cashDenoms[caCurrency] || []).map((denom) => {
+                    const qty = caBillCounts[denom] || 0;
+                    const rowSum = denom * qty;
+                    const prefix = caCurrency === 'USD' ? '$' : 'Bs ';
+                    return (
+                      <div
+                        key={denom}
+                        className="rounded-xl bg-slate-950/70 border border-white/[0.08] px-3 py-2 flex items-center justify-between gap-2"
+                      >
+                        <span className="text-xs font-bold font-mono text-white min-w-[58px]">
+                          {prefix}
+                          {denom}
+                        </span>
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          inputMode="numeric"
+                          value={qty === 0 ? '' : qty}
+                          placeholder="0"
+                          onChange={(e) => {
+                            const v = Math.max(0, parseInt(e.target.value || '0', 10) || 0);
+                            setCaBillCounts((prev) => ({ ...prev, [denom]: v }));
+                          }}
+                          className="w-20 min-h-[38px] rounded-lg bg-slate-900 border border-slate-800 focus:border-[#FF7315] text-center font-mono font-bold text-xs text-white focus:outline-none"
+                        />
+                        <span className="text-xs font-mono text-slate-300 min-w-[74px] text-right">
+                          {prefix}
+                          {rowSum.toFixed(2)}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="rounded-xl bg-[#FF7315]/10 border border-[#FF7315]/30 px-3.5 py-2.5 flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase text-[#FF9248]">
+                    EFECTIVO A ENTREGAR (SALIDA)
+                  </span>
+                  <span className="text-base font-black font-mono text-[#FF9248]">
+                    {caCurrency === 'USD' ? `$${caCashAmount.toFixed(2)}` : `Bs ${caCashAmount.toFixed(2)}`}
+                  </span>
+                </div>
+              </div>
+
+              {/* Columna Derecha: Método Digital + Desglose + Referencia */}
+              <div className="space-y-3">
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-300 mb-1.5">
+                    3. MÉTODO DE ENTRADA (DIGITAL)
+                  </label>
+                  <select
+                    value={selectedDigitalMethod?.code || ''}
+                    onChange={(e) => setCaMethodId(e.target.value)}
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-xs font-semibold text-white"
+                  >
+                    {digitalInputMethods.map((pm) => (
+                      <option key={pm.id} value={pm.code}>
+                        {pm.name} ({pm.currency})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Desglose en Vivo */}
+                <div className="rounded-2xl bg-slate-950/70 border border-white/[0.08] p-3.5 space-y-2 text-xs">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Efectivo a entregar (Salida)</span>
+                    <span className="font-mono font-bold text-white">
+                      {caCurrency === 'USD' ? `$${caCashAmount.toFixed(2)}` : `Bs ${caCashAmount.toFixed(2)}`}
+                    </span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">
+                      Comisión aplicada (
+                      {advCfg.commission_type === 'none' || advCfg.commission_value === 0
+                        ? 'Sin comisión'
+                        : advCfg.commission_type === 'percentage'
+                        ? `${advCfg.commission_value}%`
+                        : `$${advCfg.commission_value} fijo`}
+                      )
+                    </span>
+                    <span className="font-mono font-bold text-emerald-400">
+                      {caCurrency === 'USD'
+                        ? `$${caCalc.commCash.toFixed(2)}`
+                        : `Bs ${caCalc.commCash.toFixed(2)}`}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[11px]">
+                    <span className="text-slate-500">Tasa BCV aplicada</span>
+                    <span className="font-mono text-slate-300">Bs {vesRate.toFixed(2)} / $</span>
+                  </div>
+                  <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase text-white">
+                      TOTAL A RECIBIR ({selectedDigitalMethod?.name || 'DIGITAL'})
+                    </span>
+                    <span className="text-lg font-black font-mono text-[#FF9248]">
+                      {caCalc.pmCurr === 'USD'
+                        ? `$${caCalc.receivedAmount.toFixed(2)}`
+                        : caCalc.pmCurr === 'COP'
+                        ? `${caCalc.receivedAmount.toLocaleString('es-CO')} COP`
+                        : `Bs ${caCalc.receivedAmount.toFixed(2)}`}
+                    </span>
+                  </div>
+                </div>
+
+                {caInsufficientFunds && (
+                  <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-2.5 text-[11px] text-rose-300 font-medium">
+                    Fondos insuficientes en gaveta para entregar ese monto en efectivo.
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-[11px] font-bold uppercase text-slate-300 mb-1">
+                    4. N° DE REFERENCIA / LOTE *
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={caReference}
+                    onChange={(e) => setCaReference(e.target.value)}
+                    placeholder="Ej: 00482917 o Lote #12"
+                    className="w-full min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 focus:border-[#FF7315] text-xs font-mono text-white focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">Nota (Opcional)</label>
+                  <input
+                    type="text"
+                    value={caNotes}
+                    onChange={(e) => setCaNotes(e.target.value)}
+                    placeholder="Observación breve del canje"
+                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-white/[0.08]">
+              <button
+                type="button"
+                onClick={() => setShowAdvanceModal(false)}
+                className="min-h-[44px] px-4 rounded-xl bg-slate-900 border border-slate-800 text-xs font-semibold text-slate-300"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={
+                  submittingAdvance ||
+                  caCashAmount <= 0 ||
+                  caInsufficientFunds ||
+                  !caReference.trim() ||
+                  !selectedDigitalMethod
+                }
+                className="min-h-[44px] px-5 rounded-xl bg-[#FF7315] hover:bg-[#e5630c] disabled:opacity-40 text-white text-xs font-bold"
+              >
+                {submittingAdvance ? 'Procesando...' : 'Confirmar Avance de Efectivo'}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* =================================================================
+          MODAL 4: AUTORIZACIÓN DE SUPERVISOR (QR / CROCKFORD / PIN)
+      ================================================================= */}
+      {supervisorAction && (
         <div className="fixed inset-0 z-[70] bg-black/85 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-2xl bg-[#121214] border border-white/10 p-5 space-y-4">
             <div className="flex justify-end">
@@ -717,7 +1284,7 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
                 type="button"
                 onClick={() => {
                   stopQrScanner();
-                  setShowSupervisorModal(false);
+                  setSupervisorAction(null);
                 }}
                 className="p-1.5 text-slate-400 hover:text-white"
               >
@@ -732,10 +1299,19 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
               <div className="inline-block px-3 py-1 rounded-full bg-[#FF7315]/15 text-[#FF9248] text-[10px] font-bold uppercase tracking-wider">
                 EVENTO CRÍTICO REQUERIDO
               </div>
-              <h3 className="text-lg font-bold text-white">Autorizar Apertura de Caja</h3>
+              <h3 className="text-lg font-bold text-white">
+                {supervisorAction === 'OPEN_SESSION'
+                  ? 'Autorizar Apertura de Caja'
+                  : supervisorAction === 'CLOSE_SESSION'
+                  ? 'Autorizar Cierre de Caja'
+                  : 'Autorizar Avance de Efectivo'}
+              </h3>
               <p className="text-xs text-slate-400">
-                Autorizar apertura de caja con fondo inicial de ${Number(openingUsd || 0).toFixed(2)} USD y Bs{' '}
-                {Number(openingBs || 0).toFixed(2)}.
+                {supervisorAction === 'OPEN_SESSION'
+                  ? `Fondo inicial de $${Number(openingUsd || 0).toFixed(2)} USD y Bs ${Number(openingBs || 0).toFixed(2)}.`
+                  : supervisorAction === 'CLOSE_SESSION'
+                  ? `Cierre con $${Number(closingUsd || 0).toFixed(2)} USD y Bs ${Number(closingBs || 0).toFixed(2)}.`
+                  : `Canje de ${caCurrency === 'USD' ? `$${caCashAmount.toFixed(2)}` : `Bs ${caCashAmount.toFixed(2)}`} por ${selectedDigitalMethod?.name || 'método digital'}.`}
               </p>
             </div>
 
@@ -796,10 +1372,10 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = ({ onNavi
               <button
                 type="button"
                 disabled={verifyingSup || !supCode.trim()}
-                onClick={() => verifyAndOpenSession()}
+                onClick={() => verifyAndExecuteAction()}
                 className="w-full min-h-[48px] rounded-xl bg-[#FF7315] hover:bg-[#e5630c] disabled:opacity-40 text-white text-xs font-bold uppercase tracking-wide"
               >
-                {verifyingSup ? 'Validando...' : 'Autorizar y Abrir Caja'}
+                {verifyingSup ? 'Validando...' : 'Autorizar y Continuar'}
               </button>
             </div>
           </div>

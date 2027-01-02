@@ -85,7 +85,8 @@ from app.models.entities import (
     SupplierPayablesLedger as SupplierPayablesLedgerModel,
     InventoryShrinkage as InventoryShrinkageModel,
     HeldSale as HeldSaleModel,
-    SupervisorAuthCode as SupervisorAuthCodeModel
+    SupervisorAuthCode as SupervisorAuthCodeModel,
+    CashAdvance as CashAdvanceModel
 )
 import hashlib
 import hmac
@@ -505,6 +506,10 @@ async def get_exchange_rate(
             "enable_taxes": bool(setting.enable_taxes),
             "auto_sync_pos": bool(setting.auto_sync_pos),
             "enable_pos_module": bool(getattr(setting, "enable_pos_module", False)),
+            "cash_advance_enabled": bool(getattr(setting, "cash_advance_enabled", True)),
+            "cash_advance_commission_type": str(getattr(setting, "cash_advance_commission_type", "percentage") or "percentage"),
+            "cash_advance_commission_value": float(getattr(setting, "cash_advance_commission_value", 0.0) or 0.0),
+            "cash_advance_require_supervisor": bool(getattr(setting, "cash_advance_require_supervisor", False)),
             "currency_symbol": CURRENCY_SYMBOLS.get(base_c, str(setting.currency_symbol or "$")),
             "cash_denominations": norm_denoms,
             "updated_at": setting.updated_at or datetime.utcnow()
@@ -637,6 +642,14 @@ async def update_exchange_rate(
                 enable_taxes=payload.enable_taxes,
                 auto_sync_pos=payload.auto_sync_pos,
                 enable_pos_module=bool(payload.enable_pos_module) if payload.enable_pos_module is not None else False,
+                cash_advance_enabled=bool(payload.cash_advance_enabled) if payload.cash_advance_enabled is not None else True,
+                cash_advance_commission_type=(
+                    payload.cash_advance_commission_type
+                    if payload.cash_advance_commission_type in ("none", "percentage", "fixed")
+                    else "percentage"
+                ),
+                cash_advance_commission_value=float(payload.cash_advance_commission_value or 0.0),
+                cash_advance_require_supervisor=bool(payload.cash_advance_require_supervisor) if payload.cash_advance_require_supervisor is not None else False,
                 currency_symbol=resolved_symbol,
                 cash_denominations=denoms_dict or _normalize_cash_denominations(None),
                 updated_at=datetime.utcnow()
@@ -653,6 +666,14 @@ async def update_exchange_rate(
             setting.auto_sync_pos = payload.auto_sync_pos
         if payload.enable_pos_module is not None:
             setting.enable_pos_module = bool(payload.enable_pos_module)
+        if payload.cash_advance_enabled is not None:
+            setting.cash_advance_enabled = bool(payload.cash_advance_enabled)
+        if payload.cash_advance_commission_type in ("none", "percentage", "fixed"):
+            setting.cash_advance_commission_type = payload.cash_advance_commission_type
+        if payload.cash_advance_commission_value is not None:
+            setting.cash_advance_commission_value = max(0.0, float(payload.cash_advance_commission_value))
+        if payload.cash_advance_require_supervisor is not None:
+            setting.cash_advance_require_supervisor = bool(payload.cash_advance_require_supervisor)
         setting.currency_symbol = resolved_symbol
         if denoms_dict is not None:
             setting.cash_denominations = denoms_dict
@@ -680,6 +701,10 @@ async def update_exchange_rate(
         "enable_taxes": bool(setting.enable_taxes),
         "auto_sync_pos": bool(setting.auto_sync_pos),
         "enable_pos_module": bool(getattr(setting, "enable_pos_module", False)),
+        "cash_advance_enabled": bool(getattr(setting, "cash_advance_enabled", True)),
+        "cash_advance_commission_type": str(getattr(setting, "cash_advance_commission_type", "percentage") or "percentage"),
+        "cash_advance_commission_value": float(getattr(setting, "cash_advance_commission_value", 0.0) or 0.0),
+        "cash_advance_require_supervisor": bool(getattr(setting, "cash_advance_require_supervisor", False)),
         "currency_symbol": resolved_symbol,
         "cash_denominations": norm_denoms,
         "updated_at": setting.updated_at or datetime.utcnow()
@@ -8145,6 +8170,7 @@ async def pos_sync_bootstrap(
         "server_timestamp": datetime.utcnow().isoformat(),
         "cash_denominations": cash_denoms,
         "cash_rules": _compute_cash_rules(cash_denoms),
+        "cash_advance_config": await _get_business_cash_advance_config(resolved_biz_id, db),
         "supervisor_credentials": await _serialize_supervisor_credentials(db, resolved_biz_id),
         "business": {
             "id": resolved_biz_id,
@@ -8456,6 +8482,7 @@ async def pos_sync_delta(
         "server_timestamp": datetime.utcnow().isoformat(),
         "cash_denominations": cash_denoms,
         "cash_rules": _compute_cash_rules(cash_denoms),
+        "cash_advance_config": await _get_business_cash_advance_config(resolved_biz_id, db),
         "supervisor_credentials": await _serialize_supervisor_credentials(db, resolved_biz_id, since_dt),
         "currency_config": {
             "base_currency": delta_base_c,
@@ -8534,6 +8561,7 @@ async def pos_sync_payment_config(
         "payment_methods": _serialize_pos_payment_methods(include_inactive=True),
         "cash_denominations": cash_denoms,
         "cash_rules": _compute_cash_rules(cash_denoms),
+        "cash_advance_config": await _get_business_cash_advance_config(resolved_biz_id, db),
     }
 
 
@@ -9818,7 +9846,7 @@ async def pos_push_sync(
     # Sincronización bidireccional (PUSH) de credenciales de supervisor (hashes + salts, nunca texto plano)
     synced_supervisor_uuids: List[str] = []
     sup_creds_in = payload.get("supervisor_credentials") or []
-    if isinstance(sup_creds_in, list) and sup_creds_in and resolved_biz_id:
+    if isinstance(sup_creds_in, list) and sup_creds_in and biz_id:
         for sc in sup_creds_in:
             if not isinstance(sc, dict):
                 continue
@@ -9835,13 +9863,13 @@ async def pos_push_sync(
             if target_uid:
                 usr_row = (
                     await db.execute(
-                        select(UserModel).where(UserModel.id == str(target_uid), UserModel.business_id == resolved_biz_id)
+                        select(UserModel).where(UserModel.id == str(target_uid), UserModel.business_id == biz_id)
                     )
                 ).scalar_one_or_none()
             if not usr_row and target_email:
                 usr_row = (
                     await db.execute(
-                        select(UserModel).where(func.lower(UserModel.email) == target_email, UserModel.business_id == resolved_biz_id)
+                        select(UserModel).where(func.lower(UserModel.email) == target_email, UserModel.business_id == biz_id)
                     )
                 ).scalar_one_or_none()
             if not usr_row:
@@ -9865,7 +9893,7 @@ async def pos_push_sync(
             existing_sc = (
                 await db.execute(
                     select(SupervisorAuthCodeModel).where(
-                        SupervisorAuthCodeModel.business_id == resolved_biz_id,
+                        SupervisorAuthCodeModel.business_id == biz_id,
                         SupervisorAuthCodeModel.user_id == usr_row.id,
                     )
                 )
@@ -9900,7 +9928,7 @@ async def pos_push_sync(
                 db.add(
                     SupervisorAuthCodeModel(
                         id=sc_id,
-                        business_id=resolved_biz_id,
+                        business_id=biz_id,
                         user_id=usr_row.id,
                         code_hash=code_hash,
                         salt=salt,
@@ -9924,6 +9952,76 @@ async def pos_push_sync(
             logger.error(f"[SYNC PUSH] Error persistiendo supervisor_credentials: {e}", exc_info=True)
             synced_supervisor_uuids = []
 
+    # Sincronización bidireccional (PUSH) de Avances de Efectivo (idempotente por UUID)
+    synced_cash_advance_uuids: List[str] = []
+    cash_adv_in = payload.get("cash_advances") or []
+    if isinstance(cash_adv_in, list) and cash_adv_in and biz_id:
+        for ca in cash_adv_in:
+            if not isinstance(ca, dict):
+                continue
+            ca_id = str(ca.get("id") or "").strip()
+            if not ca_id:
+                continue
+            existing_ca = (
+                await db.execute(select(CashAdvanceModel).where(CashAdvanceModel.id == ca_id))
+            ).scalar_one_or_none()
+            if existing_ca:
+                synced_cash_advance_uuids.append(ca_id)
+                continue
+            cash_curr = str(ca.get("cash_currency") or "USD").upper()
+            cash_amt = float(ca.get("cash_amount") or 0.0)
+            cash_amt_usd = float(ca.get("cash_amount_usd") or cash_amt)
+            ca_sess_id = ca.get("cash_session_id")
+            new_ca = CashAdvanceModel(
+                id=ca_id,
+                business_id=biz_id,
+                branch_id=ca.get("branch_id") or payload.get("branch_id"),
+                cash_session_id=ca_sess_id,
+                cash_register_id=ca.get("cash_register_id") or payload.get("device_id"),
+                user_id=ca.get("user_id"),
+                user_name=str(ca.get("user_name") or "Cajero")[:120],
+                supervisor_name=ca.get("supervisor_name"),
+                cash_currency=cash_curr,
+                cash_amount=cash_amt,
+                cash_amount_usd=cash_amt_usd,
+                bill_breakdown_json=ca.get("bill_breakdown_json") or ca.get("bill_breakdown") or {},
+                commission_type=str(ca.get("commission_type") or "none")[:20],
+                commission_rate=float(ca.get("commission_rate") or 0.0),
+                commission_amount_cash_currency=float(ca.get("commission_amount_cash_currency") or 0.0),
+                commission_amount_usd=float(ca.get("commission_amount_usd") or 0.0),
+                payment_method_id=str(ca.get("payment_method_id") or "PAGO_MOVIL")[:64],
+                payment_method_label=str(ca.get("payment_method_label") or "Pago Móvil")[:120],
+                payment_currency=str(ca.get("payment_currency") or "VES").upper()[:10],
+                received_amount=float(ca.get("received_amount") or 0.0),
+                received_amount_usd=float(ca.get("received_amount_usd") or 0.0),
+                exchange_rate_snapshot=float(ca.get("exchange_rate_snapshot") or 36.5),
+                reference_code=str(ca.get("reference_code") or "SYNC-POS")[:100],
+                notes=ca.get("notes"),
+                created_at=datetime.utcnow(),
+            )
+            db.add(new_ca)
+            if ca_sess_id:
+                s_row = (
+                    await db.execute(
+                        select(CashSessionModel).where(
+                            CashSessionModel.id == str(ca_sess_id),
+                            CashSessionModel.business_id == biz_id,
+                        )
+                    )
+                ).scalar_one_or_none()
+                if s_row:
+                    if cash_curr == "USD":
+                        s_row.expected_cash_usd = max(0.0, float(s_row.expected_cash_usd or 0.0) - cash_amt)
+                    elif cash_curr == "VES":
+                        s_row.expected_cash_ves = max(0.0, float(s_row.expected_cash_ves or 0.0) - cash_amt)
+            synced_cash_advance_uuids.append(ca_id)
+        try:
+            await db.commit()
+        except Exception as e:
+            await db.rollback()
+            logger.error(f"[SYNC PUSH] Error persistiendo cash_advances: {e}", exc_info=True)
+            synced_cash_advance_uuids = []
+
     return {
         "status": "SYNC_SUCCESS",
         "synced_uuids": {
@@ -9934,6 +10032,7 @@ async def pos_push_sync(
             "purchases": synced_purchase_uuids,
             "inventory_movements": synced_inventory_uuids,
             "supervisor_credentials": synced_supervisor_uuids,
+            "cash_advances": synced_cash_advance_uuids,
         },
         "synced_sales_count": len(synced_sale_uuids),
         "synced_clients_count": len(synced_client_uuids),
@@ -12742,11 +12841,10 @@ async def verify_supervisor_auth_code(
                 id=str(uuid.uuid4()),
                 business_id=biz_id,
                 user_id=sup_id,
-                action=f"SUPERVISOR_AUTH:{action_req}",
-                entity_type="supervisor_auth",
-                entity_id=str(payload.get("entityId") or sc_id_ref),
-                details=json.dumps({"requested_by": usr_id, "supervisor_name": sup_name, "reason": reason}),
-                severity="INFO",
+                action_type=f"SUPERVISOR_AUTH:{action_req}",
+                module="supervisor_auth",
+                description=f"Autorización de supervisor ({sup_name}): {action_req}",
+                details={"requested_by": usr_id, "supervisor_name": sup_name, "entity_id": str(payload.get("entityId") or sc_id_ref), "reason": reason},
                 created_at=datetime.utcnow(),
             )
         )
@@ -12789,6 +12887,54 @@ async def revoke_supervisor_auth_code(
     return {"revoked": True}
 
 
+async def _get_business_cash_advance_config(business_id: str, db: AsyncSession) -> dict:
+    res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == business_id).limit(1))
+    s = res.scalar_one_or_none()
+    if not s:
+        return {
+            "enabled": True,
+            "commission_type": "percentage",
+            "commission_value": 0.0,
+            "require_supervisor": False,
+        }
+    return {
+        "enabled": bool(getattr(s, "cash_advance_enabled", True)),
+        "commission_type": str(getattr(s, "cash_advance_commission_type", "percentage") or "percentage"),
+        "commission_value": float(getattr(s, "cash_advance_commission_value", 0.0) or 0.0),
+        "require_supervisor": bool(getattr(s, "cash_advance_require_supervisor", False)),
+    }
+
+
+def _build_cash_advances_summary(advances: List[CashAdvanceModel]) -> dict:
+    total_cash_usd = 0.0
+    total_cash_ves = 0.0
+    total_exchanged_usd = 0.0
+    total_commission_usd = 0.0
+    total_received_usd = 0.0
+    by_pm: Dict[str, float] = {}
+    for a in advances:
+        c_amt = float(a.cash_amount or 0.0)
+        if str(a.cash_currency or "").upper() == "USD":
+            total_cash_usd += c_amt
+        else:
+            total_cash_ves += c_amt
+        total_exchanged_usd += float(a.cash_amount_usd or 0.0)
+        total_commission_usd += float(a.commission_amount_usd or 0.0)
+        rec_usd = float(a.received_amount_usd or 0.0)
+        total_received_usd += rec_usd
+        lbl = str(a.payment_method_label or a.payment_method_id or "Digital")
+        by_pm[lbl] = round(by_pm.get(lbl, 0.0) + rec_usd, 2)
+    return {
+        "count": len(advances),
+        "total_cash_usd": round(total_cash_usd, 2),
+        "total_cash_ves": round(total_cash_ves, 2),
+        "total_exchanged_usd": round(total_exchanged_usd, 2),
+        "total_commission_usd": round(total_commission_usd, 2),
+        "total_received_usd": round(total_received_usd, 2),
+        "by_payment_method": by_pm,
+    }
+
+
 @api_router.get("/cash-sessions/summary")
 async def get_cash_session_summary(
     branch_id: Optional[str] = None,
@@ -12797,7 +12943,7 @@ async def get_cash_session_summary(
 ):
     """
     Resumen en vivo del turno activo para el Dashboard del Vendedor:
-    totales por cada método de pago activo y totales globales en USD/VES/COP.
+    totales por método de pago activo, efectivo disponible en gaveta y bloque dedicado de Avances de Efectivo.
     """
     verify_system_operational()
     biz_id, usr_id = _require_tenant_context(authorization)
@@ -12810,10 +12956,10 @@ async def get_cash_session_summary(
         q = q.where(CashSessionModel.branch_id == branch_id)
     session_row = (await db.execute(q.order_by(CashSessionModel.opening_time.desc()).limit(1))).scalar_one_or_none()
 
-    # Calcular totales por método de pago de las ventas de esta sesión
     method_totals: Dict[str, Dict[str, Any]] = {}
     total_usd = 0.0
     total_bs = 0.0
+    session_advances: List[CashAdvanceModel] = []
 
     if session_row:
         pay_rows = (
@@ -12842,6 +12988,30 @@ async def get_cash_session_summary(
             total_usd += amt_usd
             total_bs += amt_bs
 
+        # Conciliación de Avances de Efectivo (NO son ventas; suman al método digital de entrada)
+        session_advances = (
+            await db.execute(
+                select(CashAdvanceModel).where(
+                    CashAdvanceModel.business_id == biz_id,
+                    CashAdvanceModel.cash_session_id == session_row.id,
+                )
+            )
+        ).scalars().all()
+
+        for adv in session_advances:
+            code_key = str(adv.payment_method_id or "DIGITAL").upper()
+            rec_usd = float(adv.received_amount_usd or 0.0)
+            rate = float(adv.exchange_rate_snapshot or 1.0)
+            rec_bs = float(adv.received_amount or 0.0) if str(adv.payment_currency or "").upper() == "VES" else (rec_usd * rate if rate > 1 else 0.0)
+            if code_key not in method_totals:
+                method_totals[code_key] = {"code": code_key, "total_usd": 0.0, "total_bs": 0.0, "count": 0}
+            method_totals[code_key]["total_usd"] = round(method_totals[code_key]["total_usd"] + rec_usd, 2)
+            method_totals[code_key]["total_bs"] = round(method_totals[code_key]["total_bs"] + rec_bs, 2)
+            method_totals[code_key]["count"] += 1
+
+    adv_summary = _build_cash_advances_summary(session_advances)
+    adv_cfg = await _get_business_cash_advance_config(biz_id, db)
+
     return {
         "active": session_row is not None,
         "session": {
@@ -12851,6 +13021,8 @@ async def get_cash_session_summary(
             "status": session_row.status,
             "opening_balance_usd": float(session_row.opening_balance_usd or 0.0),
             "opening_balance_bs": float(session_row.opening_balance_bs or 0.0),
+            "expected_cash_usd": float(session_row.expected_cash_usd if session_row.expected_cash_usd is not None else (session_row.opening_balance_usd or 0.0)),
+            "expected_cash_ves": float(session_row.expected_cash_ves if session_row.expected_cash_ves is not None else (session_row.opening_balance_bs or 0.0)),
             "opening_time": session_row.opening_time.isoformat() if session_row.opening_time else None,
         } if session_row else None,
         "by_method": method_totals,
@@ -12858,6 +13030,317 @@ async def get_cash_session_summary(
             "total_usd": round(total_usd, 2),
             "total_bs": round(total_bs, 2),
         },
+        "cash_advances_summary": adv_summary,
+        "cash_advance_config": adv_cfg,
+    }
+
+
+@api_router.post("/cash-sessions/close")
+async def close_cash_session_web(
+    payload: dict = Body(default={}),
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Cierra el turno activo de caja, conciliando ventas y Avances de Efectivo.
+    """
+    verify_system_operational()
+    biz_id, _ = _require_tenant_context(authorization)
+    branch_id = payload.get("branch_id")
+    session_id = payload.get("session_id")
+
+    q = select(CashSessionModel).where(
+        CashSessionModel.business_id == biz_id,
+        func.lower(CashSessionModel.status) == "open",
+    )
+    if session_id:
+        q = q.where(CashSessionModel.id == str(session_id))
+    elif branch_id and branch_id != "all":
+        q = q.where(CashSessionModel.branch_id == str(branch_id))
+    cs = (await db.execute(q.order_by(CashSessionModel.opening_time.desc()).limit(1))).scalar_one_or_none()
+    if not cs:
+        raise HTTPException(status_code=400, detail="No hay una sesión de caja abierta para cerrar.")
+
+    now_dt = datetime.utcnow()
+    cs.status = "closed"
+    cs.closing_time = now_dt
+    cs.closing_balance_usd = float(payload.get("closing_balance_usd") if payload.get("closing_balance_usd") is not None else (cs.expected_cash_usd or 0.0))
+    cs.closing_balance_bs = float(payload.get("closing_balance_bs") if payload.get("closing_balance_bs") is not None else (cs.expected_cash_ves or 0.0))
+    cs.closing_balance_ves = cs.closing_balance_bs
+    await db.commit()
+
+    session_advances = (
+        await db.execute(
+            select(CashAdvanceModel).where(
+                CashAdvanceModel.business_id == biz_id,
+                CashAdvanceModel.cash_session_id == cs.id,
+            )
+        )
+    ).scalars().all()
+
+    return {
+        "closed": True,
+        "session_id": cs.id,
+        "closing_balance_usd": float(cs.closing_balance_usd or 0.0),
+        "closing_balance_bs": float(cs.closing_balance_bs or 0.0),
+        "expected_cash_usd": float(cs.expected_cash_usd or 0.0),
+        "expected_cash_ves": float(cs.expected_cash_ves or 0.0),
+        "cash_advances_summary": _build_cash_advances_summary(session_advances),
+    }
+
+
+@api_router.get("/cash-advances")
+async def list_cash_advances(
+    cash_session_id: Optional[str] = None,
+    branch_id: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    verify_system_operational()
+    biz_id, _ = _require_tenant_context(authorization)
+    q = select(CashAdvanceModel).where(CashAdvanceModel.business_id == biz_id)
+    if cash_session_id:
+        q = q.where(CashAdvanceModel.cash_session_id == cash_session_id)
+    if branch_id and branch_id != "all":
+        q = q.where(CashAdvanceModel.branch_id == branch_id)
+    rows = (await db.execute(q.order_by(CashAdvanceModel.created_at.desc()).limit(200))).scalars().all()
+    return {
+        "summary": _build_cash_advances_summary(rows),
+        "items": [
+            {
+                "id": a.id,
+                "branch_id": a.branch_id,
+                "cash_session_id": a.cash_session_id,
+                "user_name": a.user_name,
+                "supervisor_name": a.supervisor_name,
+                "cash_currency": a.cash_currency,
+                "cash_amount": float(a.cash_amount or 0.0),
+                "cash_amount_usd": float(a.cash_amount_usd or 0.0),
+                "bill_breakdown": a.bill_breakdown_json or {},
+                "commission_type": a.commission_type,
+                "commission_rate": float(a.commission_rate or 0.0),
+                "commission_amount_cash_currency": float(a.commission_amount_cash_currency or 0.0),
+                "commission_amount_usd": float(a.commission_amount_usd or 0.0),
+                "payment_method_id": a.payment_method_id,
+                "payment_method_label": a.payment_method_label,
+                "payment_currency": a.payment_currency,
+                "received_amount": float(a.received_amount or 0.0),
+                "received_amount_usd": float(a.received_amount_usd or 0.0),
+                "exchange_rate_snapshot": float(a.exchange_rate_snapshot or 1.0),
+                "reference_code": a.reference_code,
+                "notes": a.notes,
+                "created_at": a.created_at.isoformat() if a.created_at else None,
+            }
+            for a in rows
+        ],
+    }
+
+
+@api_router.post("/cash-advances", status_code=status.HTTP_201_CREATED)
+async def create_cash_advance(
+    payload: dict = Body(...),
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Registra un Avance de Efectivo (Canje de Métodos de Pago) como operación pura de tesorería.
+    Prohibido tocar sales o inventory_transactions.
+    """
+    verify_system_operational()
+    biz_id, usr_id = _require_tenant_context(authorization)
+    current_user = await get_optional_current_user(authorization, db)
+
+    # 1. Verificar configuración habilitada
+    adv_cfg = await _get_business_cash_advance_config(biz_id, db)
+    if not adv_cfg["enabled"]:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="El módulo de Avance de Efectivo está deshabilitado.")
+
+    # 2. Verificar sesión de caja abierta
+    branch_id = payload.get("branch_id")
+    sess_id = payload.get("cash_session_id")
+    q_sess = select(CashSessionModel).where(
+        CashSessionModel.business_id == biz_id,
+        func.lower(CashSessionModel.status) == "open",
+    )
+    if sess_id:
+        q_sess = q_sess.where(CashSessionModel.id == str(sess_id))
+    elif branch_id and branch_id != "all":
+        q_sess = q_sess.where(CashSessionModel.branch_id == str(branch_id))
+    session_row = (await db.execute(q_sess.order_by(CashSessionModel.opening_time.desc()).limit(1))).scalar_one_or_none()
+    if not session_row:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Debe abrir la caja antes de realizar un Avance de Efectivo.")
+
+    # 2b. Si requiere supervisor, validar
+    supervisor_name = payload.get("supervisor_name")
+    if adv_cfg["require_supervisor"]:
+        sup_code = str(payload.get("supervisor_code") or "").strip()
+        if sup_code:
+            match = await _verify_supervisor_code_in_db(db, biz_id, sup_code)
+            if not match:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Credencial de supervisor inválida para autorizar el Avance de Efectivo.")
+            supervisor_name = str(match[0].full_name)
+        elif not supervisor_name:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Se requiere autorización de supervisor para registrar un Avance de Efectivo.")
+
+    # 3. Validar moneda de salida, referencia y método digital (NO efectivo)
+    cash_currency = str(payload.get("cash_currency") or "").upper().strip()
+    if cash_currency not in ("USD", "VES"):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="La moneda de salida debe ser USD o VES.")
+
+    reference_code = str(payload.get("reference_code") or "").strip()
+    if not reference_code:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="El número de referencia o lote es obligatorio.")
+
+    pm_id = str(payload.get("payment_method_id") or "").strip()
+    pm_label = str(payload.get("payment_method_label") or pm_id).strip()
+    pm_currency = str(payload.get("payment_currency") or "VES").upper().strip()
+    if not pm_id or "EFECTIVO" in pm_id.upper() or "CASH" in pm_id.upper():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="El método de entrada debe ser digital (no se permite efectivo).")
+
+    # 4. Validar desglose de billetes contra business_settings.cash_denominations
+    bill_breakdown = payload.get("bill_breakdown")
+    if not isinstance(bill_breakdown, dict) or len(bill_breakdown) == 0:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Debe especificar el desglose de billetes a entregar.")
+
+    denoms_cfg = await _get_business_cash_denominations(biz_id, db)
+    allowed_denoms = set(int(d) for d in denoms_cfg.get(cash_currency, []))
+    clean_breakdown: Dict[str, int] = {}
+    cash_amount = 0.0
+    for k_denom, v_qty in bill_breakdown.items():
+        try:
+            d_int = int(k_denom)
+            q_int = int(v_qty)
+        except Exception:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Las denominaciones y cantidades de billetes deben ser enteros.")
+        if q_int < 0:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Las cantidades de billetes no pueden ser negativas.")
+        if q_int > 0:
+            if d_int not in allowed_denoms:
+                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"Denominación {d_int} no está configurada para {cash_currency}.")
+            clean_breakdown[str(d_int)] = q_int
+            cash_amount += d_int * q_int
+
+    if cash_amount <= 0:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="El monto en billetes a entregar debe ser mayor a cero.")
+
+    # 5. Validar fondos disponibles en gaveta
+    avail_usd = float(session_row.expected_cash_usd if session_row.expected_cash_usd is not None else (session_row.opening_balance_usd or 0.0))
+    avail_ves = float(session_row.expected_cash_ves if session_row.expected_cash_ves is not None else (session_row.opening_balance_bs or 0.0))
+    if cash_currency == "USD" and cash_amount > avail_usd + 1e-6:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Fondos insuficientes en Efectivo USD (Disponible: ${avail_usd:.2f}).")
+    if cash_currency == "VES" and cash_amount > avail_ves + 1e-6:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Fondos insuficientes en Efectivo Bs. (Disponible: Bs {avail_ves:.2f}).")
+
+    # 6. Cálculo exacto de comisión y conversión a tasa BCV vigente
+    s_res = await db.execute(select(SystemSettingsModel).where(SystemSettingsModel.business_id == biz_id).limit(1))
+    s_obj = s_res.scalar_one_or_none()
+    rates_map = (s_obj.exchange_rates if s_obj and isinstance(s_obj.exchange_rates, dict) else {})
+    bcv_rate = float(payload.get("exchange_rate_snapshot") or rates_map.get("VES") or (s_obj.current_exchange_rate_bs if s_obj else 36.5) or 36.5)
+    cop_rate = float(rates_map.get("COP") or 4200.0)
+
+    cash_amount_usd = round(cash_amount, 2) if cash_currency == "USD" else round(cash_amount / bcv_rate, 4)
+    comm_type = adv_cfg["commission_type"]
+    comm_rate = float(adv_cfg["commission_value"] or 0.0)
+
+    if comm_type == "percentage" and comm_rate > 0:
+        commission_cash = round(cash_amount * (comm_rate / 100.0), 2)
+        commission_usd = round(commission_cash, 2) if cash_currency == "USD" else round(commission_cash / bcv_rate, 2)
+    elif comm_type == "fixed" and comm_rate > 0:
+        commission_usd = round(comm_rate, 2)
+        commission_cash = round(comm_rate, 2) if cash_currency == "USD" else round(comm_rate * bcv_rate, 2)
+    else:
+        commission_usd = 0.0
+        commission_cash = 0.0
+
+    received_amount_usd = round(cash_amount_usd + commission_usd, 2)
+    if pm_currency == cash_currency:
+        received_amount = round(cash_amount + commission_cash, 2)
+    elif pm_currency == "VES":
+        received_amount = round(received_amount_usd * bcv_rate, 2)
+    elif pm_currency == "COP":
+        received_amount = round(received_amount_usd * cop_rate, 0)
+    else:
+        received_amount = received_amount_usd
+
+    # 7. Persistencia atómica (cash_advances + descuento de gaveta + auditoría)
+    now_dt = datetime.utcnow()
+    adv_id = str(uuid.uuid4())
+    new_adv = CashAdvanceModel(
+        id=adv_id,
+        business_id=biz_id,
+        branch_id=session_row.branch_id,
+        cash_session_id=session_row.id,
+        cash_register_id=session_row.cash_register_id,
+        user_id=str(usr_id) if usr_id else None,
+        user_name=current_user.full_name if current_user else "Cajero",
+        supervisor_name=supervisor_name,
+        cash_currency=cash_currency,
+        cash_amount=round(cash_amount, 2),
+        cash_amount_usd=round(cash_amount_usd, 2),
+        bill_breakdown_json=clean_breakdown,
+        commission_type=comm_type,
+        commission_rate=comm_rate,
+        commission_amount_cash_currency=commission_cash,
+        commission_amount_usd=commission_usd,
+        payment_method_id=pm_id,
+        payment_method_label=pm_label,
+        payment_currency=pm_currency,
+        received_amount=received_amount,
+        received_amount_usd=received_amount_usd,
+        exchange_rate_snapshot=bcv_rate,
+        reference_code=reference_code[:100],
+        notes=payload.get("notes"),
+        created_at=now_dt,
+    )
+    db.add(new_adv)
+
+    # Descontar salida física de gaveta (CASH_ADVANCE_OUT)
+    if cash_currency == "USD":
+        session_row.expected_cash_usd = round(max(0.0, avail_usd - cash_amount), 2)
+    else:
+        session_row.expected_cash_ves = round(max(0.0, avail_ves - cash_amount), 2)
+
+    db.add(
+        AuditLogModel(
+            id=str(uuid.uuid4()),
+            business_id=biz_id,
+            user_id=str(usr_id) if usr_id else None,
+            branch_id=session_row.branch_id,
+            cash_register_id=session_row.cash_register_id,
+            action_type="CASH_ADVANCE",
+            module="treasury",
+            description=f"Avance de Efectivo ({cash_currency} {round(cash_amount, 2)}) vía {pm_label} Ref: {reference_code}",
+            details={
+                "cash_advance_id": adv_id,
+                "cash_currency": cash_currency,
+                "cash_amount": round(cash_amount, 2),
+                "commission_usd": commission_usd,
+                "payment_method": pm_label,
+                "received_amount": received_amount,
+                "reference_code": reference_code,
+            },
+            created_at=now_dt,
+        )
+    )
+    await db.commit()
+
+    return {
+        "id": adv_id,
+        "cash_currency": cash_currency,
+        "cash_amount": round(cash_amount, 2),
+        "cash_amount_usd": round(cash_amount_usd, 2),
+        "commission_type": comm_type,
+        "commission_amount_cash_currency": commission_cash,
+        "commission_amount_usd": commission_usd,
+        "payment_method_id": pm_id,
+        "payment_method_label": pm_label,
+        "payment_currency": pm_currency,
+        "received_amount": received_amount,
+        "received_amount_usd": received_amount_usd,
+        "exchange_rate_snapshot": bcv_rate,
+        "reference_code": reference_code,
+        "expected_cash_usd": float(session_row.expected_cash_usd or 0.0),
+        "expected_cash_ves": float(session_row.expected_cash_ves or 0.0),
     }
 
 

@@ -52,6 +52,10 @@ class SystemSettings(Base):
     enable_taxes: Mapped[bool] = mapped_column(Boolean, default=True)
     auto_sync_pos: Mapped[bool] = mapped_column(Boolean, default=True)
     enable_pos_module: Mapped[bool] = mapped_column(Boolean, default=False)
+    cash_advance_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    cash_advance_commission_type: Mapped[str] = mapped_column(String(20), default="percentage")  # none | percentage | fixed
+    cash_advance_commission_value: Mapped[float] = mapped_column(Numeric(12, 4), default=0.0)
+    cash_advance_require_supervisor: Mapped[bool] = mapped_column(Boolean, default=False)
     currency_symbol: Mapped[str] = mapped_column(String(10), default="Bs.")
     cash_denominations: Mapped[Optional[dict]] = mapped_column(
         JSON,
@@ -738,6 +742,41 @@ class SupervisorAuthCode(Base):
     expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class CashAdvance(Base):
+    """
+    Operación de Tesorería: Avance de Efectivo (Canje de Métodos de Pago).
+    NUNCA se registra como venta ni modifica inventario.
+    Separa explícitamente el monto canjeado de la comisión (Ingreso por Servicio / Comisión).
+    """
+    __tablename__ = "cash_advances"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    cash_session_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True, index=True)
+    cash_register_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    user_id: Mapped[Optional[str]] = mapped_column(String(36), nullable=True)
+    user_name: Mapped[str] = mapped_column(String(120), nullable=False, default="Cajero")
+    supervisor_name: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    cash_currency: Mapped[str] = mapped_column(String(10), nullable=False)  # USD | VES
+    cash_amount: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    cash_amount_usd: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    bill_breakdown_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=False, default=dict)
+    commission_type: Mapped[str] = mapped_column(String(20), nullable=False, default="none")  # none | percentage | fixed
+    commission_rate: Mapped[float] = mapped_column(Numeric(12, 4), nullable=False, default=0.0)
+    commission_amount_cash_currency: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False, default=0.0)
+    commission_amount_usd: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False, default=0.0)
+    payment_method_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    payment_method_label: Mapped[str] = mapped_column(String(120), nullable=False)
+    payment_currency: Mapped[str] = mapped_column(String(10), nullable=False, default="VES")
+    received_amount: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    received_amount_usd: Mapped[float] = mapped_column(Numeric(14, 2), nullable=False)
+    exchange_rate_snapshot: Mapped[float] = mapped_column(Numeric(14, 4), nullable=False, default=36.5)
+    reference_code: Mapped[str] = mapped_column(String(100), nullable=False)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
 
 
 

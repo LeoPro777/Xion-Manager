@@ -70,6 +70,10 @@ class SystemSettingsUpdate(BaseModel):
     enable_taxes: bool = True
     auto_sync_pos: bool = True
     enable_pos_module: Optional[bool] = None
+    cash_advance_enabled: Optional[bool] = None
+    cash_advance_commission_type: Optional[str] = None
+    cash_advance_commission_value: Optional[float] = Field(None, ge=0)
+    cash_advance_require_supervisor: Optional[bool] = None
     currency_symbol: Optional[str] = None
     cash_denominations: Optional[CashDenominationsSchema] = None
 
@@ -105,6 +109,10 @@ class SystemSettingsResponse(BaseModel):
     enable_taxes: bool
     auto_sync_pos: bool
     enable_pos_module: bool = False
+    cash_advance_enabled: bool = True
+    cash_advance_commission_type: str = "percentage"
+    cash_advance_commission_value: float = 0.0
+    cash_advance_require_supervisor: bool = False
     currency_symbol: str
     cash_denominations: Dict[str, List[int]] = Field(
         default_factory=lambda: dict(DEFAULT_CASH_DENOMINATIONS)

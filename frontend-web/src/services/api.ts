@@ -2909,6 +2909,21 @@ export const api = {
     session: any | null;
     by_method: Record<string, { code: string; total_usd: number; total_bs: number; count: number }>;
     totals: { total_usd: number; total_bs: number };
+    cash_advances_summary?: {
+      count: number;
+      total_cash_usd: number;
+      total_cash_ves: number;
+      total_exchanged_usd: number;
+      total_commission_usd: number;
+      total_received_usd: number;
+      by_payment_method: Record<string, number>;
+    };
+    cash_advance_config?: {
+      enabled: boolean;
+      commission_type: 'none' | 'percentage' | 'fixed';
+      commission_value: number;
+      require_supervisor: boolean;
+    };
   }> {
     try {
       const q = branchId && branchId !== 'all' ? `?branch_id=${encodeURIComponent(branchId)}` : '';
@@ -2918,6 +2933,57 @@ export const api = {
       // ignore
     }
     return { active: false, session: null, by_method: {}, totals: { total_usd: 0, total_bs: 0 } };
+  },
+
+  async closeCashSession(payload: {
+    branch_id?: string;
+    session_id?: string;
+    closing_balance_usd?: number;
+    closing_balance_bs?: number;
+    notes?: string;
+  }): Promise<any> {
+    const res = await authFetch('/api/v1/cash-sessions/close', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.detail || 'No se pudo cerrar la caja.');
+    return data;
+  },
+
+  async createCashAdvance(payload: {
+    branch_id?: string;
+    cash_session_id?: string;
+    cash_currency: 'USD' | 'VES';
+    bill_breakdown: Record<string, number>;
+    payment_method_id: string;
+    payment_method_label: string;
+    payment_currency: string;
+    exchange_rate_snapshot?: number;
+    reference_code: string;
+    notes?: string;
+    supervisor_code?: string;
+    supervisor_name?: string;
+  }): Promise<any> {
+    const res = await authFetch('/api/v1/cash-advances', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.detail || 'No se pudo registrar el Avance de Efectivo.');
+    return data;
+  },
+
+  async getCashAdvances(branchId?: string, cashSessionId?: string): Promise<{ summary: any; items: any[] }> {
+    const params = new URLSearchParams();
+    if (branchId && branchId !== 'all') params.set('branch_id', branchId);
+    if (cashSessionId) params.set('cash_session_id', cashSessionId);
+    const q = params.toString() ? `?${params.toString()}` : '';
+    const res = await authFetch(`/api/v1/cash-advances${q}`, { headers: authHeaders() });
+    if (!res.ok) return { summary: { count: 0, total_exchanged_usd: 0, total_commission_usd: 0 }, items: [] };
+    return await res.json();
   },
 
   async getSupervisorAuthStatus(): Promise<{
