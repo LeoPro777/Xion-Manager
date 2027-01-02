@@ -138,8 +138,8 @@ async def on_startup():
             await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_staff_pairings_code ON staff_pairings (pairing_code);"))
             await conn.execute(text("CREATE INDEX IF NOT EXISTS ix_staff_pairings_status ON staff_pairings (status);"))
 
-            # 2.1. Migraciones aditivas idempotentes (cada sentencia en su propia transacción para evitar InFailedSqlTransaction)
-            additive_alters = [
+        # 2.1. Migraciones aditivas idempotentes (fuera del bloque outer para evitar deadlock de lock en `users`)
+        additive_alters = [
                 "ALTER TABLE cash_registers ADD COLUMN IF NOT EXISTS device_token TEXT;",
                 "ALTER TABLE cash_registers ADD COLUMN IF NOT EXISTS paired_at TIMESTAMP WITHOUT TIME ZONE;",
                 "ALTER TABLE cash_registers ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMP WITHOUT TIME ZONE;",
@@ -301,13 +301,14 @@ async def on_startup():
                 "CREATE INDEX IF NOT EXISTS ix_delivery_notes_biz_created ON public.delivery_notes (business_id, created_at DESC);",
                 "CREATE INDEX IF NOT EXISTS ix_users_biz_created ON public.users (business_id, created_at DESC);",
             ]
-            for alter_sql in additive_alters:
-                try:
-                    async with engine.begin() as mig_conn:
-                        await mig_conn.execute(text(alter_sql))
-                except Exception as mig_err:
-                    print(f"[STARTUP] Migration note ({alter_sql[:55]}...): {mig_err}")
+        for alter_sql in additive_alters:
+            try:
+                async with engine.begin() as mig_conn:
+                    await mig_conn.execute(text(alter_sql))
+            except Exception as mig_err:
+                print(f"[STARTUP] Migration note ({alter_sql[:55]}...): {mig_err}")
 
+        async with engine.begin() as conn:
             await conn.execute(text("""
                 CREATE TABLE IF NOT EXISTS cash_register_pairings (
                     id VARCHAR(36) PRIMARY KEY,
