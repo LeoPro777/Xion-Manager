@@ -34,6 +34,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy backend source code
 COPY backend/ /app/backend
 
+# Fail fast at build time if any backend Python file has syntax/indentation errors
+RUN python -m compileall -q /app/backend/app
+
 # Copy compiled frontend dist from builder stage
 COPY --from=frontend-builder /app/frontend/dist /app/frontend_dist
 
@@ -49,5 +52,5 @@ ENV PYTHONUNBUFFERED=1 \
 # Expose default port (Render overrides with $PORT dynamically)
 EXPOSE 8000
 
-# Start Uvicorn bound to 0.0.0.0 and dynamic $PORT
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]
+# Run idempotent auto-migrations before starting Uvicorn
+CMD ["sh", "-c", "python -m app.core.migrate && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --workers 1"]

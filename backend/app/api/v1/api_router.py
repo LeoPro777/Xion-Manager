@@ -11714,6 +11714,152 @@ async def refund_sale_transaction(
             raise HTTPException(status_code=400, detail="Esta venta ya ha sido reembolsada previamente.")
 
         sale.status = "refunded"
+        sale.updated_at = now_dt
+
+        # Registrar Return
+        ret_id = f"ret-{uuid.uuid4().hex[:10]}"
+        ret_obj = ReturnModel(
+            id=ret_id,
+            business_id=sale.business_id,
+            sale_id=sale.id,
+            supervisor_id=payload.supervisor_id,
+            reason=payload.reason,
+            refund_amount_usd=float(sale.total_amount_usd),
+            restock_items=bool(payload.restock_items),
+            created_at=now_dt
+        )
+        db.add(ret_obj)
+
+        # Restock en Kardex si aplica
+        if payload.restock_items:
+            i_res = await db.execute(select(SaleItemModel).where(SaleItemModel.sale_id == sale_id))
+            items = i_res.scalars().all()
+            for it in items:
+                db.add(ReturnItemModel(
+                    id=f"ri-{uuid.uuid4().hex[:10]}",
+                    return_id=ret_id,
+                    product_id=it.product_id,
+                    quantity=it.quantity,
+                    unit_price_usd=it.unit_price_usd
+                ))
+                # Kardex IN tipo RETURN solo si el producto existe en PostgreSQL
+                p_chk_ret = await db.execute(select(ProductModel.id).where(ProductModel.id == it.product_id))
+                if p_chk_ret.scalar_one_or_none():
+                    db.add(InventoryTransactionModel(
+                        id=f"kdx-{uuid.uuid4().hex[:10]}",
+                        business_id=sale.business_id,
+                        branch_id=sale.branch_id,
+                        product_id=it.product_id,
+                        tx_type="IN",
+                        reason="RETURN",
+                        quantity=it.quantity,
+                        reference_id=sale_id,
+                        created_at=now_dt
+                    ))
+                # Restaurar stock memoria
+                for p_mem in inventory_db:
+                    if p_mem.get("id") == it.product_id or p_mem.get("product_id") == it.product_id:
+                        p_mem["current_stock"] = float(p_mem.get("current_stock", 0.0)) + float(it.quantity)
+                        break
+
+        # Reversión de crédito de cliente si aplica
+        p_res = await db.execute(select(SalePaymentModel).where(SalePaymentModel.sale_id == sale_id))
+        for p in p_res.scalars().all():
+            if "CREDIT" in str(p.payment_method_id).upper() and sale.client_id:
+                c_res = await db.execute(select(ClientModel).where(ClientModel.id == sale.client_id))
+                client = c_res.scalar_one_or_none()
+                if client:
+                    c_amt = float(p.amount_usd)
+                    db.add(ClientReceivablesLedgerModel(
+                        id=f"cxc-{uuid.uuid4().hex[:10]}",
+                        client_id=client.id,
+                        sale_id=sale_id,
+                        tx_type="DISCOUNT",
+                        amount_usd=c_amt,
+                        exchange_rate=float(sale.exchange_rate or 1.0),
+                        reference=f"Reverso por Reembolso Venta #{sale.invoice_number}",
+                        notes=f"Motivo: {payload.reason}",
+                        version=1,
+                        created_at=now_dt
+                    ))
+                    client.current_debt = max(0.0, float(client.current_debt or 0.0) - c_amt)
+                    client.updated_at = now_dt
+
+        await db.commit()
+        return {
+            "status": "SUCCESS",
+            "message": f"Venta #{sale.invoice_number} reembolsada exitosamente.",
+            "return_id": ret_id,
+            "refund_amount_usd": float(sale.total_amount_usd)
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error procesando reembolso: {str(e)}")
+
+
+@api_router.get("/delivery-notes")
+async def list_delivery_notes(
+    response: Response,
+    page: Optional[int] = Query(None, ge=1),
+    limit: Optional[int] = Query(None, ge=1, le=500),
+    offset: Optional[int] = Query(None, ge=0),
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Listar Notas de Entrega / Despacho emitidas con respecto al business_id (paginado).
+    """
+    verify_system_operational()
+    biz_id, _ = _require_tenant_context(authorization)
+    eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=50)
+
+    try:
+        total_count = int((await db.execute(
+            select(func.count(DeliveryNoteModel.id)).where(DeliveryNoteModel.business_id == biz_id)
+        )).scalar() or 0)
+        _set_pagination_headers(response, total_count, eff_page, eff_limit)
+
+        res = await db.execute(
+            select(DeliveryNoteModel)
+            .where(DeliveryNoteModel.business_id == biz_id)
+            .order_by(DeliveryNoteModel.created_at.desc())
+            .limit(eff_limit)
+            .offset(eff_offset)
+        )
+        notes = res.scalars().all()
+        return [{
+            "id": dn.id,
+            "document_number": dn.document_number,
+            "sale_id": dn.sale_id,
+            "client_name": dn.client_name,
+            "status": dn.status,
+            "subtotal_usd": float(dn.subtotal_usd),
+            "total_amount_usd": float(dn.total_amount_usd),
+            "total_amount_bs": float(dn.total_amount_bs),
+            "exchange_rate": float(dn.exchange_rate),
+            "created_at": dn.created_at.isoformat() if dn.created_at else None
+        } for dn in notes]
+    except Exception:
+        _set_pagination_headers(response, len(delivery_notes_memory_db), eff_page, eff_limit)
+        return delivery_notes_memory_db[eff_offset:eff_offset + eff_limit]
+
+
+@api_router.post("/delivery-notes/{id}/void")
+async def void_delivery_note(
+    id: str,
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Anular Nota de Entrega emitida (aislada por business_id).
+    """
+    verify_system_operational()
+    biz_id, _ = _require_tenant_context(authorization)
+    try:
+        res = await db.execute(
+            select(DeliveryNoteModel).where(
+                DeliveryNoteModel.id == id,
                 DeliveryNoteModel.business_id == biz_id
             )
         )
