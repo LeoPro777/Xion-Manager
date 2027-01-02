@@ -134,8 +134,8 @@ async def test_strict_user_tenant_isolation_and_backend_rbac(async_session: Asyn
             assert r_me_cashier.status_code == 200
             cashier_access = r_me_cashier.json()["access"]
             assert cashier_access["role"] == "CASHIER"
-            assert cashier_access["default_module"] == "sales"
-            assert cashier_access["allowed_modules"] == ["sales", "clients", "preferences"]
+            assert cashier_access["default_module"] == "seller-dashboard"
+            assert cashier_access["allowed_modules"] == ["seller-dashboard", "sales", "clients", "preferences"]
             assert "users" not in cashier_access["allowed_modules"]
             assert "settings" not in cashier_access["allowed_modules"]
 

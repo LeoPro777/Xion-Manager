@@ -249,6 +249,28 @@ async def on_startup():
                 "ALTER TABLE public.cash_registers ADD COLUMN IF NOT EXISTS register_type VARCHAR(20) DEFAULT 'DESKTOP';",
                 "ALTER TABLE public.cash_registers ADD COLUMN IF NOT EXISTS allowed_user_ids TEXT;",
                 "ALTER TABLE public.cash_registers ADD COLUMN IF NOT EXISTS payment_methods TEXT;",
+                "ALTER TABLE public.users ADD COLUMN IF NOT EXISTS access_pin VARCHAR(128);",
+                """
+                CREATE TABLE IF NOT EXISTS public.supervisor_auth_codes (
+                    id VARCHAR(36) PRIMARY KEY,
+                    business_id VARCHAR(36) NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+                    user_id VARCHAR(36) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    code_hash VARCHAR(64) NOT NULL,
+                    salt VARCHAR(64) NOT NULL,
+                    code_prefix VARCHAR(8) NOT NULL,
+                    qr_payload_version VARCHAR(10) DEFAULT 'v1',
+                    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+                    max_uses INTEGER,
+                    times_used INTEGER NOT NULL DEFAULT 0,
+                    created_at TIMESTAMP WITHOUT TIME ZONE DEFAULT (NOW() AT TIME ZONE 'utc'),
+                    updated_at TIMESTAMP WITHOUT TIME ZONE DEFAULT (NOW() AT TIME ZONE 'utc'),
+                    expires_at TIMESTAMP WITHOUT TIME ZONE,
+                    last_used_at TIMESTAMP WITHOUT TIME ZONE,
+                    revoked_at TIMESTAMP WITHOUT TIME ZONE,
+                    UNIQUE (business_id, user_id)
+                );
+                """,
+                "CREATE INDEX IF NOT EXISTS ix_supervisor_auth_biz_active ON public.supervisor_auth_codes (business_id, is_active);",
                 "ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS last_reminder_sent_at TIMESTAMP WITHOUT TIME ZONE;",
                 """ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS enabled_currencies JSONB DEFAULT '["VES"]'::jsonb;""",
                 """ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS exchange_rates JSONB;""",

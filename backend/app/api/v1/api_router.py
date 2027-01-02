@@ -84,8 +84,12 @@ from app.models.entities import (
     PurchaseItem as PurchaseItemModel,
     SupplierPayablesLedger as SupplierPayablesLedgerModel,
     InventoryShrinkage as InventoryShrinkageModel,
-    HeldSale as HeldSaleModel
+    HeldSale as HeldSaleModel,
+    SupervisorAuthCode as SupervisorAuthCodeModel
 )
+import hashlib
+import hmac
+import secrets
 from app.core.security import create_access_token, decode_access_token, verify_google_id_token, get_password_hash, verify_password
 
 api_router = APIRouter()
@@ -8141,6 +8145,7 @@ async def pos_sync_bootstrap(
         "server_timestamp": datetime.utcnow().isoformat(),
         "cash_denominations": cash_denoms,
         "cash_rules": _compute_cash_rules(cash_denoms),
+        "supervisor_credentials": await _serialize_supervisor_credentials(db, resolved_biz_id),
         "business": {
             "id": resolved_biz_id,
             "name": biz_name,
@@ -8451,6 +8456,7 @@ async def pos_sync_delta(
         "server_timestamp": datetime.utcnow().isoformat(),
         "cash_denominations": cash_denoms,
         "cash_rules": _compute_cash_rules(cash_denoms),
+        "supervisor_credentials": await _serialize_supervisor_credentials(db, resolved_biz_id, since_dt),
         "currency_config": {
             "base_currency": delta_base_c,
             "symbol": CURRENCY_SYMBOLS.get(delta_base_c, "$"),
@@ -9809,6 +9815,115 @@ async def pos_push_sync(
                     "status": turn_data.get("status") or "OPEN"
                 })
 
+    # Sincronización bidireccional (PUSH) de credenciales de supervisor (hashes + salts, nunca texto plano)
+    synced_supervisor_uuids: List[str] = []
+    sup_creds_in = payload.get("supervisor_credentials") or []
+    if isinstance(sup_creds_in, list) and sup_creds_in and resolved_biz_id:
+        for sc in sup_creds_in:
+            if not isinstance(sc, dict):
+                continue
+            sc_id = str(sc.get("id") or str(uuid.uuid4()))
+            code_hash = str(sc.get("code_hash") or "").strip()
+            salt = str(sc.get("salt") or "").strip()
+            code_prefix = str(sc.get("code_prefix") or "").strip()[:8]
+            if not code_hash or not salt or not code_prefix:
+                continue
+            # Resolver usuario en el tenant por user_id o user_email
+            target_uid = sc.get("user_id")
+            target_email = (sc.get("user_email") or "").strip().lower()
+            usr_row = None
+            if target_uid:
+                usr_row = (
+                    await db.execute(
+                        select(UserModel).where(UserModel.id == str(target_uid), UserModel.business_id == resolved_biz_id)
+                    )
+                ).scalar_one_or_none()
+            if not usr_row and target_email:
+                usr_row = (
+                    await db.execute(
+                        select(UserModel).where(func.lower(UserModel.email) == target_email, UserModel.business_id == resolved_biz_id)
+                    )
+                ).scalar_one_or_none()
+            if not usr_row:
+                continue
+
+            def _parse_iso_dt(val: Any) -> Optional[datetime]:
+                if not val:
+                    return None
+                try:
+                    return datetime.fromisoformat(str(val).replace("Z", "+00:00")).replace(tzinfo=None)
+                except Exception:
+                    return None
+
+            in_updated = _parse_iso_dt(sc.get("updated_at")) or datetime.utcnow()
+            in_revoked = _parse_iso_dt(sc.get("revoked_at"))
+            in_expires = _parse_iso_dt(sc.get("expires_at"))
+            in_last_used = _parse_iso_dt(sc.get("last_used_at"))
+            in_is_active = bool(sc.get("is_active", True)) and (in_revoked is None)
+            in_times_used = int(sc.get("times_used") or 0)
+
+            existing_sc = (
+                await db.execute(
+                    select(SupervisorAuthCodeModel).where(
+                        SupervisorAuthCodeModel.business_id == resolved_biz_id,
+                        SupervisorAuthCodeModel.user_id == usr_row.id,
+                    )
+                )
+            ).scalar_one_or_none()
+
+            if existing_sc:
+                # Precedencia absoluta de revocación
+                if (not in_is_active or in_revoked is not None) and existing_sc.is_active:
+                    existing_sc.is_active = False
+                    existing_sc.revoked_at = in_revoked or datetime.utcnow()
+                    existing_sc.updated_at = max(existing_sc.updated_at or datetime.utcnow(), in_updated)
+                elif not existing_sc.is_active or existing_sc.revoked_at is not None:
+                    # Si en nube ya estaba revocada, solo reactivar si es un nuevo código más reciente
+                    if in_is_active and code_hash != existing_sc.code_hash and in_updated > (existing_sc.updated_at or datetime.min):
+                        existing_sc.code_hash = code_hash
+                        existing_sc.salt = salt
+                        existing_sc.code_prefix = code_prefix
+                        existing_sc.is_active = True
+                        existing_sc.revoked_at = None
+                        existing_sc.expires_at = in_expires
+                        existing_sc.updated_at = in_updated
+                elif in_updated >= (existing_sc.updated_at or datetime.min):
+                    existing_sc.code_hash = code_hash
+                    existing_sc.salt = salt
+                    existing_sc.code_prefix = code_prefix
+                    existing_sc.expires_at = in_expires
+                    existing_sc.updated_at = in_updated
+                existing_sc.times_used = max(int(existing_sc.times_used or 0), in_times_used)
+                if in_last_used and (not existing_sc.last_used_at or in_last_used > existing_sc.last_used_at):
+                    existing_sc.last_used_at = in_last_used
+            else:
+                db.add(
+                    SupervisorAuthCodeModel(
+                        id=sc_id,
+                        business_id=resolved_biz_id,
+                        user_id=usr_row.id,
+                        code_hash=code_hash,
+                        salt=salt,
+                        code_prefix=code_prefix,
+                        qr_payload_version=str(sc.get("qr_payload_version") or "v1")[:10],
+                        is_active=in_is_active,
+                        max_uses=sc.get("max_uses"),
+                        times_used=in_times_used,
+                        expires_at=in_expires,
+                        last_used_at=in_last_used,
+                        revoked_at=in_revoked,
+                        created_at=in_updated,
+                        updated_at=in_updated,
+                    )
+                )
+            synced_supervisor_uuids.append(sc_id)
+        try:
+            await db.commit()
+        except Exception as e:
+            await db.rollback()
+            logger.error(f"[SYNC PUSH] Error persistiendo supervisor_credentials: {e}", exc_info=True)
+            synced_supervisor_uuids = []
+
     return {
         "status": "SYNC_SUCCESS",
         "synced_uuids": {
@@ -9817,7 +9932,8 @@ async def pos_push_sync(
             "suppliers": synced_supplier_uuids,
             "products": synced_product_uuids,
             "purchases": synced_purchase_uuids,
-            "inventory_movements": synced_inventory_uuids
+            "inventory_movements": synced_inventory_uuids,
+            "supervisor_credentials": synced_supervisor_uuids,
         },
         "synced_sales_count": len(synced_sale_uuids),
         "synced_clients_count": len(synced_client_uuids),
@@ -12348,6 +12464,400 @@ async def get_public_catalog(
             "total_pages": total_pages,
         },
         "items": paginated,
+    }
+
+
+# =============================================================================
+# CREDENCIALES DE SUPERVISOR (CROCKFORD BASE32 + SHA-256/SALT + SYNC POS)
+# =============================================================================
+CROCKFORD_CHARSET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+SUPERVISOR_ALLOWED_ROLES = {"OWNER", "ADMIN", "BRANCH_MANAGER", "SUPERVISOR"}
+
+
+def _generate_crockford_code(length: int = 10) -> str:
+    return "".join(secrets.choice(CROCKFORD_CHARSET) for _ in range(length))
+
+
+def _format_crockford_code(raw: str) -> str:
+    c = raw.strip().upper()
+    if len(c) == 10:
+        return f"{c[:4]}-{c[4:8]}-{c[8:]}"
+    return c
+
+
+def _hash_supervisor_code(raw_code: str, salt: str) -> str:
+    return hashlib.sha256((raw_code + salt).encode("utf-8")).hexdigest()
+
+
+def _extract_supervisor_code_input(raw_input: str) -> tuple[str, bool]:
+    """
+    Extrae el código limpio desde:
+    - JSON de Carnet QR: {"app": "xion_pos"|"triak_pos", "type": "SUPERVISOR_KEY", "code": "ABCD2345EF", "v": "v1"}
+    - Código formateado XXXX-XXXX-XX o sin guiones
+    - PIN numérico de 4 dígitos
+    Retorna (codigo_limpio, es_pin_4_digitos).
+    """
+    text = (raw_input or "").strip()
+    if text.startswith("{") and text.endswith("}"):
+        try:
+            parsed = json.loads(text)
+            if (
+                isinstance(parsed, dict)
+                and str(parsed.get("app", "")).lower() in ("xion_pos", "triak_pos")
+                and str(parsed.get("type", "")).upper() == "SUPERVISOR_KEY"
+                and parsed.get("code")
+            ):
+                text = str(parsed["code"]).strip()
+        except Exception:
+            pass
+    cleaned = text.replace("-", "").replace(" ", "").upper()
+    is_pin = len(cleaned) == 4 and cleaned.isdigit()
+    return cleaned, is_pin
+
+
+async def _serialize_supervisor_credentials(
+    db: AsyncSession,
+    business_id: Optional[str],
+    since_dt: Optional[datetime] = None,
+) -> list[dict]:
+    if not business_id:
+        return []
+    q = (
+        select(SupervisorAuthCodeModel, UserModel)
+        .join(UserModel, UserModel.id == SupervisorAuthCodeModel.user_id)
+        .where(SupervisorAuthCodeModel.business_id == business_id)
+    )
+    if since_dt is not None:
+        q = q.where(SupervisorAuthCodeModel.updated_at >= since_dt)
+    rows = (await db.execute(q)).all()
+    out: list[dict] = []
+    for sc, usr in rows:
+        out.append({
+            "id": sc.id,
+            "user_id": sc.user_id,
+            "user_email": usr.email,
+            "user_name": usr.full_name,
+            "user_role": (usr.role or "SUPERVISOR").lower(),
+            "code_hash": sc.code_hash,
+            "salt": sc.salt,
+            "code_prefix": sc.code_prefix,
+            "qr_payload_version": sc.qr_payload_version or "v1",
+            "is_active": bool(sc.is_active),
+            "max_uses": sc.max_uses,
+            "times_used": int(sc.times_used or 0),
+            "expires_at": sc.expires_at.isoformat() + "Z" if sc.expires_at else None,
+            "revoked_at": sc.revoked_at.isoformat() + "Z" if sc.revoked_at else None,
+            "updated_at": (sc.updated_at or sc.created_at or datetime.utcnow()).isoformat() + "Z",
+        })
+    return out
+
+
+async def _verify_supervisor_code_in_db(
+    db: AsyncSession,
+    business_id: str,
+    raw_input: str,
+) -> Optional[tuple[UserModel, Optional[SupervisorAuthCodeModel]]]:
+    cleaned, is_pin = _extract_supervisor_code_input(raw_input)
+    if not cleaned:
+        return None
+    now_dt = datetime.utcnow()
+
+    # 1. Validar contra supervisor_auth_codes activos (Crockford 10 caracteres / QR)
+    if not is_pin:
+        rows = (
+            await db.execute(
+                select(SupervisorAuthCodeModel, UserModel)
+                .join(UserModel, UserModel.id == SupervisorAuthCodeModel.user_id)
+                .where(
+                    SupervisorAuthCodeModel.business_id == business_id,
+                    SupervisorAuthCodeModel.is_active == True,
+                    SupervisorAuthCodeModel.revoked_at.is_(None),
+                    UserModel.is_active == True,
+                )
+            )
+        ).all()
+        for sc, usr in rows:
+            if sc.expires_at and sc.expires_at < now_dt:
+                continue
+            if sc.max_uses is not None and int(sc.times_used or 0) >= int(sc.max_uses):
+                continue
+            candidate_hash = _hash_supervisor_code(cleaned, sc.salt)
+            if hmac.compare_digest(candidate_hash, sc.code_hash):
+                sc.times_used = int(sc.times_used or 0) + 1
+                sc.last_used_at = now_dt
+                sc.updated_at = now_dt
+                await db.commit()
+                return usr, sc
+        return None
+
+    # 2. PIN heredado de 4 dígitos (access_pin en User con rol supervisor/admin/owner)
+    sup_users = (
+        await db.execute(
+            select(UserModel).where(
+                UserModel.business_id == business_id,
+                UserModel.is_active == True,
+                UserModel.role.in_(list(SUPERVISOR_ALLOWED_ROLES)),
+                UserModel.access_pin.is_not(None),
+            )
+        )
+    ).scalars().all()
+    for usr in sup_users:
+        stored_pin = str(usr.access_pin or "").strip()
+        if not stored_pin:
+            continue
+        if stored_pin == cleaned or (stored_pin.startswith("$") and verify_password(cleaned, stored_pin)):
+            return usr, None
+    return None
+
+
+@api_router.get("/supervisor-auth/status")
+async def get_supervisor_auth_status(
+    auth_data: tuple[UserModel, Optional[UserSessionModel]] = Depends(get_current_user_and_session),
+    db: AsyncSession = Depends(get_db),
+):
+    verify_system_operational()
+    user, _ = auth_data
+    if not user.business_id:
+        return {"hasCode": False, "prefix": None, "created_at": None, "times_used": 0, "is_active": False}
+    sc = (
+        await db.execute(
+            select(SupervisorAuthCodeModel).where(
+                SupervisorAuthCodeModel.business_id == user.business_id,
+                SupervisorAuthCodeModel.user_id == user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if not sc or not sc.is_active or sc.revoked_at is not None:
+        return {"hasCode": False, "prefix": None, "created_at": None, "times_used": int(sc.times_used) if sc else 0, "is_active": False}
+    return {
+        "hasCode": True,
+        "prefix": sc.code_prefix,
+        "created_at": sc.created_at.isoformat() + "Z" if sc.created_at else None,
+        "times_used": int(sc.times_used or 0),
+        "is_active": True,
+    }
+
+
+@api_router.post("/supervisor-auth/generate")
+async def generate_supervisor_auth_code(
+    auth_data: tuple[UserModel, Optional[UserSessionModel]] = Depends(get_current_user_and_session),
+    db: AsyncSession = Depends(get_db),
+):
+    verify_system_operational()
+    user, _ = auth_data
+    if (user.role or "").upper() not in SUPERVISOR_ALLOWED_ROLES:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Solo supervisores o administradores pueden generar credenciales.")
+    if not user.business_id:
+        raise HTTPException(status_code=400, detail="Usuario sin negocio asignado.")
+
+    raw_code = _generate_crockford_code(10)
+    formatted_code = _format_crockford_code(raw_code)
+    salt = secrets.token_hex(16)
+    code_hash = _hash_supervisor_code(raw_code, salt)
+    prefix = raw_code[:3]
+    now_dt = datetime.utcnow()
+
+    existing = (
+        await db.execute(
+            select(SupervisorAuthCodeModel).where(
+                SupervisorAuthCodeModel.business_id == user.business_id,
+                SupervisorAuthCodeModel.user_id == user.id,
+            )
+        )
+    ).scalar_one_or_none()
+
+    if existing:
+        existing.code_hash = code_hash
+        existing.salt = salt
+        existing.code_prefix = prefix
+        existing.qr_payload_version = "v1"
+        existing.is_active = True
+        existing.times_used = 0
+        existing.revoked_at = None
+        existing.expires_at = None
+        existing.created_at = now_dt
+        existing.updated_at = now_dt
+    else:
+        db.add(
+            SupervisorAuthCodeModel(
+                id=str(uuid.uuid4()),
+                business_id=user.business_id,
+                user_id=user.id,
+                code_hash=code_hash,
+                salt=salt,
+                code_prefix=prefix,
+                qr_payload_version="v1",
+                is_active=True,
+                times_used=0,
+                created_at=now_dt,
+                updated_at=now_dt,
+            )
+        )
+    await db.commit()
+
+    qr_payload = json.dumps(
+        {"app": "xion_pos", "type": "SUPERVISOR_KEY", "code": raw_code, "v": "v1"},
+        separators=(",", ":"),
+    )
+    return {
+        "raw_code": raw_code,
+        "formatted_code": formatted_code,
+        "prefix": prefix,
+        "qr_payload": qr_payload,
+        "qr_payload_version": "v1",
+    }
+
+
+@api_router.post("/supervisor-auth/verify")
+async def verify_supervisor_auth_code(
+    payload: dict = Body(...),
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Valida código Crockford (10 chars), QR JSON o PIN (4 dígitos) contra supervisor_auth_codes del negocio.
+    Retorna 401 si es inválido/revocado/expirado (el cliente excluye /supervisor-auth/ del auto-logout).
+    """
+    verify_system_operational()
+    biz_id, usr_id = _require_tenant_context(authorization)
+    raw_code = str(payload.get("code") or payload.get("pin") or payload.get("qr_code") or "").strip()
+    if not raw_code:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Código o PIN de supervisor requerido.")
+
+    match = await _verify_supervisor_code_in_db(db, biz_id, raw_code)
+    if not match:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Credencial de supervisor inválida, revocada o expirada.")
+
+    sup_user, sc = match
+    sup_id = str(sup_user.id)
+    sup_name = str(sup_user.full_name)
+    sup_role = str(sup_user.role)
+    sc_id_ref = str(sc.id) if sc else sup_id
+    sc_prefix = sc.code_prefix if sc else None
+    action_req = str(payload.get("actionRequired") or "SUPERVISOR_OVERRIDE")
+    reason = str(payload.get("reason") or "")
+    try:
+        db.add(
+            AuditLogModel(
+                id=str(uuid.uuid4()),
+                business_id=biz_id,
+                user_id=sup_id,
+                action=f"SUPERVISOR_AUTH:{action_req}",
+                entity_type="supervisor_auth",
+                entity_id=str(payload.get("entityId") or sc_id_ref),
+                details=json.dumps({"requested_by": usr_id, "supervisor_name": sup_name, "reason": reason}),
+                severity="INFO",
+                created_at=datetime.utcnow(),
+            )
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+
+    return {
+        "authorized": True,
+        "supervisor_id": sup_id,
+        "supervisor_name": sup_name,
+        "supervisor_role": sup_role,
+        "prefix": sc_prefix,
+    }
+
+
+@api_router.delete("/supervisor-auth/revoke")
+async def revoke_supervisor_auth_code(
+    auth_data: tuple[UserModel, Optional[UserSessionModel]] = Depends(get_current_user_and_session),
+    db: AsyncSession = Depends(get_db),
+):
+    verify_system_operational()
+    user, _ = auth_data
+    if not user.business_id:
+        raise HTTPException(status_code=400, detail="Usuario sin negocio asignado.")
+    sc = (
+        await db.execute(
+            select(SupervisorAuthCodeModel).where(
+                SupervisorAuthCodeModel.business_id == user.business_id,
+                SupervisorAuthCodeModel.user_id == user.id,
+            )
+        )
+    ).scalar_one_or_none()
+    if sc:
+        now_dt = datetime.utcnow()
+        sc.is_active = False
+        sc.revoked_at = now_dt
+        sc.updated_at = now_dt
+        await db.commit()
+    return {"revoked": True}
+
+
+@api_router.get("/cash-sessions/summary")
+async def get_cash_session_summary(
+    branch_id: Optional[str] = None,
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Resumen en vivo del turno activo para el Dashboard del Vendedor:
+    totales por cada método de pago activo y totales globales en USD/VES/COP.
+    """
+    verify_system_operational()
+    biz_id, usr_id = _require_tenant_context(authorization)
+
+    q = select(CashSessionModel).where(
+        CashSessionModel.business_id == biz_id,
+        func.lower(CashSessionModel.status) == "open",
+    )
+    if branch_id and branch_id != "all":
+        q = q.where(CashSessionModel.branch_id == branch_id)
+    session_row = (await db.execute(q.order_by(CashSessionModel.opening_time.desc()).limit(1))).scalar_one_or_none()
+
+    # Calcular totales por método de pago de las ventas de esta sesión
+    method_totals: Dict[str, Dict[str, Any]] = {}
+    total_usd = 0.0
+    total_bs = 0.0
+
+    if session_row:
+        pay_rows = (
+            await db.execute(
+                select(SalePaymentModel)
+                .join(SaleModel, SaleModel.id == SalePaymentModel.sale_id)
+                .where(
+                    SaleModel.business_id == biz_id,
+                    SaleModel.cash_session_id == session_row.id,
+                    func.lower(SaleModel.status) != "cancelled",
+                )
+            )
+        ).scalars().all()
+
+        for p in pay_rows:
+            code_key = str(p.payment_method_id or "OTRO").upper()
+            amt_usd = float(p.amount_usd or 0.0)
+            rate = float(p.exchange_rate_snapshot or p.exchange_rate or 1.0)
+            curr = str(p.currency or "USD").upper()
+            amt_bs = float(p.amount_tendered or 0.0) if curr == "VES" else (amt_usd * rate if rate > 1 else 0.0)
+            if code_key not in method_totals:
+                method_totals[code_key] = {"code": code_key, "total_usd": 0.0, "total_bs": 0.0, "count": 0}
+            method_totals[code_key]["total_usd"] += amt_usd
+            method_totals[code_key]["total_bs"] += amt_bs
+            method_totals[code_key]["count"] += 1
+            total_usd += amt_usd
+            total_bs += amt_bs
+
+    return {
+        "active": session_row is not None,
+        "session": {
+            "id": session_row.id,
+            "branch_id": session_row.branch_id,
+            "cash_register_id": session_row.cash_register_id,
+            "status": session_row.status,
+            "opening_balance_usd": float(session_row.opening_balance_usd or 0.0),
+            "opening_balance_bs": float(session_row.opening_balance_bs or 0.0),
+            "opening_time": session_row.opening_time.isoformat() if session_row.opening_time else None,
+        } if session_row else None,
+        "by_method": method_totals,
+        "totals": {
+            "total_usd": round(total_usd, 2),
+            "total_bs": round(total_bs, 2),
+        },
     }
 
 

@@ -2904,8 +2904,88 @@ export const api = {
     });
   },
 
+  async getCashSessionSummary(branchId?: string): Promise<{
+    active: boolean;
+    session: any | null;
+    by_method: Record<string, { code: string; total_usd: number; total_bs: number; count: number }>;
+    totals: { total_usd: number; total_bs: number };
+  }> {
+    try {
+      const q = branchId && branchId !== 'all' ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+      const res = await authFetch(`/api/v1/cash-sessions/summary${q}`, { headers: authHeaders() });
+      if (res.ok) return await res.json();
+    } catch {
+      // ignore
+    }
+    return { active: false, session: null, by_method: {}, totals: { total_usd: 0, total_bs: 0 } };
+  },
+
+  async getSupervisorAuthStatus(): Promise<{
+    hasCode: boolean;
+    prefix: string | null;
+    created_at: string | null;
+    times_used: number;
+    is_active: boolean;
+  }> {
+    const res = await authFetch('/api/v1/supervisor-auth/status', { headers: authHeaders() });
+    if (!res.ok) return { hasCode: false, prefix: null, created_at: null, times_used: 0, is_active: false };
+    return await res.json();
+  },
+
+  async generateSupervisorAuthCode(): Promise<{
+    raw_code: string;
+    formatted_code: string;
+    prefix: string;
+    qr_payload: string;
+    qr_payload_version: string;
+  }> {
+    const res = await authFetch('/api/v1/supervisor-auth/generate', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.detail || 'No se pudo generar la credencial.');
+    return data;
+  },
+
+  async revokeSupervisorAuthCode(): Promise<{ revoked: boolean }> {
+    const res = await authFetch('/api/v1/supervisor-auth/revoke', {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+    if (!res.ok) throw new Error('No se pudo revocar la credencial.');
+    return await res.json();
+  },
+
+  async verifySupervisorAuthCode(payload: {
+    code: string;
+    actionRequired?: string;
+    entityId?: string;
+    reason?: string;
+  }): Promise<{ authorized: boolean; supervisor_id?: string; supervisor_name?: string; detail?: string }> {
+    // Usa fetch directo (NO authFetch) y excluye /supervisor-auth/ del auto-logout por 401
+    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('xion_access_token') : null;
+    const res = await fetch('/api/v1/supervisor-auth/verify', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { authorized: false, detail: data?.detail || 'Credencial de supervisor inválida o revocada.' };
+    }
+    return { authorized: true, supervisor_id: data.supervisor_id, supervisor_name: data.supervisor_name };
+  },
+
   async verifySupervisor(credential: string): Promise<{ authorized: boolean; supervisor_id?: string; supervisor_name?: string; detail?: string }> {
-    // Usa fetch directo (NO authFetch) para que un error 401/403 jamás cierre la sesión del cajero
+    // Primero validar contra credencial oficial Crockford / QR / PIN de supervisor
+    const official = await this.verifySupervisorAuthCode({ code: credential, actionRequired: 'POS_OVERRIDE' });
+    if (official.authorized) return official;
+
+    // Fallback a verificación por contraseña de supervisor (sin auto-logout)
     const token = typeof localStorage !== 'undefined' ? localStorage.getItem('xion_access_token') : null;
     const res = await fetch('/api/v1/auth/verify-supervisor', {
       method: 'POST',
@@ -2917,7 +2997,7 @@ export const api = {
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      return { authorized: false, detail: data?.detail || 'Clave de supervisor incorrecta.' };
+      return { authorized: false, detail: official.detail || data?.detail || 'Clave de supervisor incorrecta.' };
     }
     return { authorized: true, supervisor_id: data.supervisor_id, supervisor_name: data.supervisor_name };
   },

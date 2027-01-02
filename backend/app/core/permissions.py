@@ -10,6 +10,7 @@ from fastapi import HTTPException, status
 
 ALL_MODULES: List[str] = [
     "dashboard",
+    "seller-dashboard",
     "pos",
     "sales",
     "branches",
@@ -109,8 +110,9 @@ ROLE_MATRIX: Dict[str, Dict[str, object]] = {
         },
     },
     "CASHIER": {
-        "default_module": "sales",
+        "default_module": "seller-dashboard",
         "actions": {
+            "seller-dashboard": ["view", "open_session"],
             "pos": ["view", "sell", "hold_sale", "open_session"],
             "sales": ["view", "create"],
             "clients": ["view", "create"],

@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, date
 from decimal import Decimal
 from typing import Optional, List
-from sqlalchemy import String, Text, Numeric, Integer, Float, Boolean, ForeignKey, Date, DateTime, JSON
+from sqlalchemy import String, Text, Numeric, Integer, Float, Boolean, ForeignKey, Date, DateTime, JSON, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.database import Base
 
@@ -177,6 +177,7 @@ class User(Base):
     branch_id: Mapped[Optional[str]] = mapped_column(ForeignKey("branches.id", ondelete="SET NULL"), index=True)
     email: Mapped[str] = mapped_column(String(120), unique=True, index=True, nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    access_pin: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)  # PIN heredado 4 dígitos (opcional)
     full_name: Mapped[str] = mapped_column(String(150), nullable=False)
     phone: Mapped[Optional[str]] = mapped_column(String(30))
     role: Mapped[str] = mapped_column(String(30), default="CASHIER")
@@ -710,6 +711,33 @@ class BcvExchangeRate(Base):
     is_fallback_cache: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     synced_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+
+
+class SupervisorAuthCode(Base):
+    """
+    Credenciales de Supervisor homologadas 1:1 con TRIAK POS (Crockford Base32 + SHA-256/Salt).
+    Zero Plaintext: nunca persiste el código en texto plano, solo (code_hash, salt, code_prefix).
+    """
+    __tablename__ = "supervisor_auth_codes"
+    __table_args__ = (
+        UniqueConstraint("business_id", "user_id", name="uq_supervisor_auth_biz_user"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    code_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    salt: Mapped[str] = mapped_column(String(64), nullable=False)
+    code_prefix: Mapped[str] = mapped_column(String(8), nullable=False)
+    qr_payload_version: Mapped[str] = mapped_column(String(10), default="v1")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    max_uses: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    times_used: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, default=datetime.utcnow, onupdate=datetime.utcnow)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
 

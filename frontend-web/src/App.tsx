@@ -16,6 +16,7 @@ import { PreferencesPage } from './pages/PreferencesPage';
 import { ClientsPage } from './pages/ClientsPage';
 import { SalesPage } from './pages/SalesPage';
 import { PosPage } from './pages/PosPage';
+import { SellerDashboardPage } from './pages/SellerDashboardPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { PublicCatalogPage } from './pages/PublicCatalogPage';
 import { OnboardingWizardModal } from './components/OnboardingWizardModal';
@@ -240,6 +241,8 @@ export const App: React.FC = () => {
     switch (effectiveTab) {
       case 'dashboard':
         return <DashboardPage />;
+      case 'seller-dashboard':
+        return <SellerDashboardPage onNavigate={setActiveTab} />;
       case 'pos':
         return <PosPage />;
       case 'sales':
