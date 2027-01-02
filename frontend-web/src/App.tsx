@@ -225,8 +225,11 @@ export const App: React.FC = () => {
       <OnboardingWizardModal
         currentUser={currentUser}
         onCompleted={async (updatedUser) => {
-          handleUpdateUser(updatedUser);
+          // Primero verificar y cargar usuario + roles/módulos reales desde PostgreSQL antes de renderizar la app
           await verifyUserAndPermissionsFromBackend();
+          if (updatedUser.approval_status === 'PENDING' && !updatedUser.business_id) {
+            handleUpdateUser(updatedUser);
+          }
         }}
       />
     );

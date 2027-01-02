@@ -602,22 +602,21 @@ export const api = {
   },
 
   async completeOnboarding(payload: any): Promise<any> {
-    try {
-      const res = await authFetch('/api/v1/onboarding/complete', {
-        method: 'POST',
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify(payload)
-      });
-      if (!res.ok) {
-        const errorData = await res.json().catch(() => ({}));
-        throw new Error(errorData.detail || 'Error al guardar configuración de onboarding');
-      }
-      return await res.json();
-    } catch (err: any) {
-      console.error('Complete onboarding API error:', err);
-      // Offline fallback
-      return { status: 'success', onboarding_completed: true };
+    const res = await authFetch('/api/v1/onboarding/complete', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload)
+    });
+    if (!res.ok) {
+      const errorData = await res.json().catch(() => ({}));
+      throw new Error(errorData.detail || `Error al registrar el usuario en la base de datos (${res.status}).`);
     }
+    const data = await res.json();
+    const persistedUserId = data?.user?.id;
+    if (!data?.access_token || !persistedUserId || String(persistedUserId).startsWith('tmp-') || !data?.user?.business_id) {
+      throw new Error('El servidor no confirmó el registro del usuario en la base de datos. Intenta de nuevo.');
+    }
+    return data;
   },
 
   async loginBypass(role: Role = 'OWNER'): Promise<User> {
@@ -1334,32 +1333,19 @@ export const api = {
         headers: authHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(payload)
       });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.user) {
-          localStorage.setItem('xion_user', JSON.stringify(data.user));
-        }
-        return data;
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err?.detail || `No se pudo registrar el colaborador en la base de datos (${res.status}).`);
       }
-    } catch {}
-    const code = Math.floor(100000 + Math.random() * 900000).toString();
-    return {
-      status: 'PENDING',
-      pairing_code: code,
-      expires_in_seconds: 900,
-      qr_payload: `xion://pair-staff?code=${code}`,
-      user: {
-        id: userId || 'usr-temp',
-        email: 'colaborador@xion.com',
-        full_name: 'Colaborador',
-        role: 'CASHIER',
-        business_id: undefined,
-        branch_id: undefined,
-        approval_status: 'PENDING',
-        is_active: true,
-        onboarding_completed: false
+      const data = await res.json();
+      if (!data?.user?.id || String(data.user.id).startsWith('tmp-')) {
+        throw new Error('El servidor no confirmó el registro del colaborador en la base de datos.');
       }
-    };
+      localStorage.setItem('xion_user', JSON.stringify(data.user));
+      return data;
+    } catch (err: any) {
+      throw new Error(err?.message || 'Error de conexión al registrar tu cuenta de colaborador.');
+    }
   },
 
   async preloadCoreModules(onProgress?: (percent: number, label: string) => void): Promise<{

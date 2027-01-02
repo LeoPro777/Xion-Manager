@@ -1909,7 +1909,9 @@ async def complete_onboarding(
             status="active"
         )
         db.add(biz)
+        await db.flush()
         user.business_id = biz.id
+        db.add(user)
     else:
         biz.legal_name = clean_legal_name
         biz.trade_name = clean_trade_name
@@ -1924,8 +1926,10 @@ async def complete_onboarding(
         biz.municipality = clean_municipality
         biz.is_active = True
         biz.status = "active"
-        user.business_id = biz.id
         db.add(biz)
+        await db.flush()
+        user.business_id = biz.id
+        db.add(user)
 
     await db.flush()
 
@@ -2143,7 +2147,7 @@ async def complete_onboarding(
         except Exception:
             pass
 
-    # 8. Emitir JWT de producción permanente
+    # 8. Emitir JWT de producción permanente y calcular permisos reales desde BD
     token_claims = {
         "sub": user.id,
         "email": user.email,
@@ -2154,12 +2158,24 @@ async def complete_onboarding(
     }
     jwt_token = create_access_token(token_claims)
 
+    access_payload = get_role_access_payload(user.role)
+    mob_regs = await _get_authorized_mobile_registers(db, user.business_id, str(user.id))
+    if mob_regs:
+        if "pos" not in access_payload["allowed_modules"]:
+            access_payload["allowed_modules"].append("pos")
+        access_payload["allowed_actions"]["pos"] = ["view", "sell", "hold_sale", "open_session"]
+    else:
+        if "pos" in access_payload["allowed_modules"]:
+            access_payload["allowed_modules"] = [m for m in access_payload["allowed_modules"] if m != "pos"]
+        access_payload["allowed_actions"].pop("pos", None)
+
     return {
         "status": "success",
         "message": "Configuración inicial y onboarding completados exitosamente.",
         "access_token": jwt_token,
         "token_type": "bearer",
         "session_id": session.id,
+        "access": access_payload,
         "business": {
             "id": biz.id,
             "legal_name": biz.legal_name,

@@ -578,6 +578,11 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
       };
 
       const res = await api.completeOnboarding(payload);
+      const realUserId = (res as any)?.user?.id;
+      if (!(res as any)?.access_token || !realUserId || String(realUserId).startsWith('tmp-')) {
+        throw new Error('No se pudo confirmar el registro en la base de datos.');
+      }
+
       const syncedCfg = {
         base_currency: baseCurrency,
         enabled_currencies: enabledCurrencies,
@@ -590,24 +595,19 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
         window.dispatchEvent(new CustomEvent('xion:settings-updated', { detail: syncedCfg }));
       }
 
-      if ((res as any)?.access_token) {
-        localStorage.setItem('xion_access_token', (res as any).access_token);
-      }
-
-      const realUserId = (res as any)?.user?.id || currentUser.id;
+      localStorage.setItem('xion_access_token', (res as any).access_token);
       localStorage.setItem(`xion_onboarding_completed_${realUserId}`, 'true');
-      localStorage.setItem(`xion_onboarding_completed_${currentUser.id}`, 'true');
 
       const updatedUser: User = {
         ...currentUser,
         id: realUserId,
         full_name: (res as any)?.user?.full_name || fullName.trim(),
         phone: (res as any)?.user?.phone || finalPersonalPhone,
-        business_id: (res as any)?.business?.id || (res as any)?.user?.business_id || currentUser.business_id,
-        branch_id: (res as any)?.user?.branch_id || currentUser.branch_id,
-        branch_name: (res as any)?.user?.branch_name || currentUser.branch_name,
-        role: 'OWNER',
-        approval_status: 'APPROVED',
+        business_id: (res as any)?.business?.id || (res as any)?.user?.business_id,
+        branch_id: (res as any)?.user?.branch_id,
+        branch_name: (res as any)?.user?.branch_name,
+        role: (res as any)?.user?.role || 'OWNER',
+        approval_status: (res as any)?.user?.approval_status || 'APPROVED',
         onboarding_completed: true
       };
       localStorage.setItem('xion_user', JSON.stringify(updatedUser));
@@ -647,25 +647,15 @@ export const OnboardingWizardModal: React.FC<OnboardingWizardModalProps> = ({
         full_name: fullName.trim(),
         phone: finalPersonalPhone
       });
-      if (res && res.user) {
-        onCompleted(res.user);
-        return;
+      if (!res || !res.user) {
+        throw new Error('No se pudo registrar tu solicitud de colaborador en la base de datos.');
       }
+      onCompleted(res.user);
     } catch (e: any) {
-      console.warn('Error seleccionando rol colaborador:', e);
+      setErrorMsg(e?.message || 'Error al registrar tu cuenta de colaborador. Intenta de nuevo.');
     } finally {
       setLoading(false);
     }
-    onCompleted({
-      ...currentUser,
-      full_name: fullName.trim() || currentUser.full_name,
-      phone: finalPersonalPhone || currentUser.phone,
-      role: 'CASHIER',
-      business_id: undefined,
-      branch_id: undefined,
-      approval_status: 'PENDING',
-      onboarding_completed: false
-    });
   };
 
   const getRoleLabel = (r: string) => {
