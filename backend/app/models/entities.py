@@ -158,8 +158,11 @@ class CashRegister(Base):
     branch_id: Mapped[str] = mapped_column(ForeignKey("branches.id", ondelete="CASCADE"), nullable=False, index=True)
     business_id: Mapped[str] = mapped_column(ForeignKey("businesses.id", ondelete="CASCADE"), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(80), nullable=False)
+    register_type: Mapped[str] = mapped_column(String(20), default="DESKTOP")  # DESKTOP | MOBILE
     hardware_uuid: Mapped[Optional[str]] = mapped_column(String(150))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    allowed_user_ids: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # JSON list of user IDs
+    payment_methods: Mapped[Optional[str]] = mapped_column(Text, nullable=True)   # JSON list of method codes
     device_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     paired_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     last_seen_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)

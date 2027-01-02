@@ -2127,19 +2127,17 @@ export const api = {
   async getPaymentMethods(activeOnly: boolean = false): Promise<PaymentMethod[]> {
     try {
       const url = activeOnly ? '/api/v1/payment-methods?active=true' : '/api/v1/payment-methods';
-      const res = await authFetch(url);
+      const res = await authFetch(url, { headers: authHeaders() });
       if (res.ok) {
         const data = await res.json();
-        mockPaymentMethods = data;
-        return data;
+        const list: PaymentMethod[] = Array.isArray(data) ? data : (Array.isArray(data?.items) ? data.items : []);
+        mockPaymentMethods = list;
+        return activeOnly ? list.filter((m) => m.is_active) : list;
       }
     } catch {
-      // Offline fallback
+      // Network error
     }
-    if (activeOnly) {
-      return mockPaymentMethods.filter(m => m.is_active);
-    }
-    return [...mockPaymentMethods];
+    return [];
   },
 
   async createPaymentMethod(data: CreatePaymentMethodDTO): Promise<PaymentMethod> {
@@ -2819,6 +2817,22 @@ export const api = {
       console.warn('Fallback a ventas locales/memoria', e);
     }
     return { items: [], total: 0, page, limit };
+  },
+
+  async getMyMobileRegister(): Promise<{ authorized: boolean; registers: any[] }> {
+    try {
+      const res = await authFetch('/api/v1/pos/mobile-register', { headers: authHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        return {
+          authorized: Boolean(data?.authorized),
+          registers: Array.isArray(data?.registers) ? data.registers : [],
+        };
+      }
+    } catch {
+      // Ignore
+    }
+    return { authorized: false, registers: [] };
   },
 
   async getActiveCashSession(branchId?: string): Promise<{ active: boolean; session: any | null }> {

@@ -157,13 +157,15 @@ class BranchResponse(BaseModel):
 class CashRegisterCreate(BaseModel):
     branch_id: str
     name: str
+    register_type: Optional[str] = "DESKTOP"
     hardware_uuid: Optional[str] = None
     allowed_user_ids: List[str] = []
-    payment_methods: List[str] = ["CASH_USD", "CASH_BS", "PAGO_MOVIL", "DEBIT_CARD"]
+    payment_methods: List[str] = []
 
 class CashRegisterUpdate(BaseModel):
     branch_id: Optional[str] = None
     name: Optional[str] = None
+    register_type: Optional[str] = None
     hardware_uuid: Optional[str] = None
     is_active: Optional[bool] = None
     allowed_user_ids: Optional[List[str]] = None
@@ -174,6 +176,7 @@ class CashRegisterResponse(BaseModel):
     branch_id: str
     branch_name: Optional[str] = None
     name: str
+    register_type: str = "DESKTOP"
     hardware_uuid: Optional[str] = None
     is_active: bool = True
     status: str = "CLOSED"

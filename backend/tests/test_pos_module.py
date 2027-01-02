@@ -120,7 +120,7 @@ async def test_pos_module_toggle_session_supervisor_and_sale(async_session: Asyn
             assert r_me_off.status_code == 200, r_me_off.text
             assert "pos" not in r_me_off.json()["access"]["allowed_modules"]
 
-            # 2. Dueño activa enable_pos_module=True -> 'pos' aparece inmediatamente en /users/me y /auth/permissions
+            # 2. Dueño activa enable_pos_module=True -> auto-crea Caja Mobile en /cash-registers
             r_toggle = await client.put(
                 "/api/v1/settings/exchange-rate",
                 headers={"Authorization": f"Bearer {owner_token}"},
@@ -129,13 +129,48 @@ async def test_pos_module_toggle_session_supervisor_and_sale(async_session: Asyn
             assert r_toggle.status_code == 200, r_toggle.text
             assert r_toggle.json().get("enable_pos_module") is True
 
+            # Verificar que Caja Mobile aparece en /cash-registers (Sucursales)
+            r_regs = await client.get("/api/v1/cash-registers", headers={"Authorization": f"Bearer {owner_token}"})
+            assert r_regs.status_code == 200, r_regs.text
+            mob_regs = [r for r in r_regs.json() if r.get("register_type") == "MOBILE"]
+            assert len(mob_regs) == 1
+            mob_reg_id = mob_regs[0]["id"]
+            assert "usr-pos-owner" in mob_regs[0]["allowed_user_ids"]
+
+            # Dueño SÍ tiene 'pos', pero Cajero AÚN NO está asignado a la Caja Mobile -> no ve 'pos' y 403 al abrir turno
+            r_perm_owner = await client.get("/api/v1/auth/permissions", headers={"Authorization": f"Bearer {owner_token}"})
+            assert r_perm_owner.status_code == 200
+            assert "pos" in r_perm_owner.json()["allowed_modules"]
+
+            r_me_unassigned = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {cashier_token}"})
+            assert r_me_unassigned.status_code == 200
+            assert "pos" not in r_me_unassigned.json()["access"]["allowed_modules"]
+
+            r_open_denied = await client.post(
+                "/api/v1/cash-sessions/open",
+                headers={"Authorization": f"Bearer {cashier_token}"},
+                json={"branch_id": "br-pos-1", "opening_balance_usd": 10.0, "opening_balance_bs": 0.0},
+            )
+            assert r_open_denied.status_code == 403
+
+            # Dueño asigna al Cajero a la Caja Mobile desde Sucursales (PUT /cash-registers/{id})
+            r_assign = await client.put(
+                f"/api/v1/cash-registers/{mob_reg_id}",
+                headers={"Authorization": f"Bearer {owner_token}"},
+                json={"allowed_user_ids": ["usr-pos-owner", "usr-pos-cashier"], "payment_methods": ["efectivo_usd", "pago_movil"]},
+            )
+            assert r_assign.status_code == 200, r_assign.text
+
+            # Ahora el Cajero SÍ ve 'pos' y su Caja Mobile asignada
             r_me_on = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {cashier_token}"})
             assert r_me_on.status_code == 200
             assert "pos" in r_me_on.json()["access"]["allowed_modules"]
 
-            r_perm_on = await client.get("/api/v1/auth/permissions", headers={"Authorization": f"Bearer {owner_token}"})
-            assert r_perm_on.status_code == 200
-            assert "pos" in r_perm_on.json()["allowed_modules"]
+            r_mob_me = await client.get("/api/v1/pos/mobile-register", headers={"Authorization": f"Bearer {cashier_token}"})
+            assert r_mob_me.status_code == 200
+            assert r_mob_me.json()["authorized"] is True
+            assert r_mob_me.json()["registers"][0]["id"] == mob_reg_id
+            assert r_mob_me.json()["registers"][0]["payment_methods"] == ["efectivo_usd", "pago_movil"]
 
             # 3. Estado de caja: inicialmente cerrada -> abrir caja -> queda activa
             r_sess_closed = await client.get(
@@ -256,5 +291,16 @@ async def test_pos_module_toggle_session_supervisor_and_sale(async_session: Asyn
             assert len(kardex_rows) == 1
             assert kardex_rows[0].tx_type == "OUT"
             assert float(kardex_rows[0].quantity) == 10.0
+
+            # 6. Suspender Caja Mobile desde Sucursales (is_active=False) revoca acceso de inmediato
+            r_suspend = await client.put(
+                f"/api/v1/cash-registers/{mob_reg_id}",
+                headers={"Authorization": f"Bearer {owner_token}"},
+                json={"is_active": False},
+            )
+            assert r_suspend.status_code == 200
+            r_me_susp = await client.get("/api/v1/users/me", headers={"Authorization": f"Bearer {cashier_token}"})
+            assert r_me_susp.status_code == 200
+            assert "pos" not in r_me_susp.json()["access"]["allowed_modules"]
     finally:
         app.dependency_overrides.clear()

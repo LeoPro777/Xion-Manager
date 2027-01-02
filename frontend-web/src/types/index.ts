@@ -112,6 +112,7 @@ export interface CashRegister {
   branch_name?: string;
   business_id?: string;
   name: string;
+  register_type?: 'DESKTOP' | 'MOBILE';
   hardware_uuid?: string;
   status: 'OPEN' | 'CLOSED';
   is_active: boolean;

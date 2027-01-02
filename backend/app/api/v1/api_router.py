@@ -654,6 +654,62 @@ async def update_exchange_rate(
                 setting.cash_denominations = denoms_dict
             setting.updated_at = datetime.utcnow()
 
+        # Sincronizar Caja Mobile real en cash_registers al activar/desactivar Módulo de Caja
+        if payload.enable_pos_module is not None:
+            now_mob = datetime.utcnow()
+            mob_res = await db.execute(
+                select(CashRegisterModel).where(
+                    CashRegisterModel.business_id == biz_id,
+                    CashRegisterModel.register_type == "MOBILE",
+                )
+            )
+            mob_regs = mob_res.scalars().all()
+            if bool(payload.enable_pos_module):
+                if mob_regs:
+                    for mr in mob_regs:
+                        mr.is_active = True
+                        mr.updated_at = now_mob
+                        try:
+                            curr_users = json.loads(mr.allowed_user_ids) if mr.allowed_user_ids else []
+                        except Exception:
+                            curr_users = []
+                        if not curr_users and current_user:
+                            mr.allowed_user_ids = json.dumps([str(current_user.id)])
+                else:
+                    br_res = await db.execute(
+                        select(BranchModel.id)
+                        .where(BranchModel.business_id == biz_id)
+                        .order_by(BranchModel.created_at.asc())
+                        .limit(1)
+                    )
+                    primary_br_id = br_res.scalar_one_or_none()
+                    if primary_br_id:
+                        init_users = [str(current_user.id)] if current_user else []
+                        new_mob = CashRegisterModel(
+                            id=f"reg-mob-{uuid.uuid4().hex[:8]}",
+                            business_id=biz_id,
+                            branch_id=primary_br_id,
+                            name="Caja Mobile",
+                            register_type="MOBILE",
+                            hardware_uuid=f"MOBILE-POS-{biz_id[:8]}",
+                            is_active=True,
+                            allowed_user_ids=json.dumps(init_users),
+                            payment_methods=json.dumps([]),
+                            device_token="MOBILE_INTEGRATED",
+                            paired_at=now_mob,
+                            last_seen_at=now_mob,
+                            created_at=now_mob,
+                            updated_at=now_mob,
+                        )
+                        db.add(new_mob)
+            else:
+                for mr in mob_regs:
+                    mr.is_active = False
+                    mr.updated_at = now_mob
+                for r_mem in cash_registers_db:
+                    if r_mem.get("business_id") == biz_id and r_mem.get("register_type") == "MOBILE":
+                        r_mem["is_active"] = False
+
         await db.commit()
         await db.refresh(setting)
     except HTTPException:
@@ -2338,15 +2394,14 @@ async def get_user_profile(
     }
 
     access_payload = get_role_access_payload(user.role)
-    if user.business_id:
-        pos_cfg_res = await db.execute(
-            select(SystemSettingsModel.enable_pos_module).where(SystemSettingsModel.business_id == user.business_id).limit(1)
-        )
-        pos_enabled = bool(pos_cfg_res.scalar_one_or_none())
+    mob_regs = await _get_authorized_mobile_registers(db, user.business_id, str(user.id))
+    if mob_regs:
+        if "pos" not in access_payload["allowed_modules"]:
+            access_payload["allowed_modules"].append("pos")
+        access_payload["allowed_actions"]["pos"] = ["view", "sell", "hold_sale", "open_session"]
     else:
-        pos_enabled = False
-    if not pos_enabled and "pos" in access_payload["allowed_modules"]:
-        access_payload["allowed_modules"] = [m for m in access_payload["allowed_modules"] if m != "pos"]
+        if "pos" in access_payload["allowed_modules"]:
+            access_payload["allowed_modules"] = [m for m in access_payload["allowed_modules"] if m != "pos"]
         access_payload["allowed_actions"].pop("pos", None)
 
     return {
@@ -2373,6 +2428,44 @@ async def get_user_profile(
     }
 
 
+def _parse_json_str_list(raw: Any) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, list):
+        return [str(x) for x in raw if x is not None and str(x).strip()]
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                return [str(x) for x in parsed if x is not None and str(x).strip()]
+        except Exception:
+            return []
+    return []
+
+
+async def _get_authorized_mobile_registers(db: AsyncSession, business_id: Optional[str], user_id: str) -> list[CashRegisterModel]:
+    if not business_id:
+        return []
+    pos_cfg_res = await db.execute(
+        select(SystemSettingsModel.enable_pos_module).where(SystemSettingsModel.business_id == business_id).limit(1)
+    )
+    if not bool(pos_cfg_res.scalar_one_or_none()):
+        return []
+    res = await db.execute(
+        select(CashRegisterModel).where(
+            CashRegisterModel.business_id == business_id,
+            CashRegisterModel.register_type == "MOBILE",
+            CashRegisterModel.is_active == True,
+        )
+    )
+    authorized: list[CashRegisterModel] = []
+    for reg in res.scalars().all():
+        allowed = _parse_json_str_list(getattr(reg, "allowed_user_ids", None))
+        if str(user_id) in allowed:
+            authorized.append(reg)
+    return authorized
+
+
 @api_router.get("/auth/permissions", response_model=RoleAccessResponse)
 async def get_current_user_permissions(
     auth_data: tuple[UserModel, Optional[UserSessionModel]] = Depends(get_current_user_and_session),
@@ -2384,14 +2477,14 @@ async def get_current_user_permissions(
     """
     user, _ = auth_data
     access_payload = get_role_access_payload(user.role)
-    pos_enabled = False
-    if user.business_id:
-        pos_cfg_res = await db.execute(
-            select(SystemSettingsModel.enable_pos_module).where(SystemSettingsModel.business_id == user.business_id).limit(1)
-        )
-        pos_enabled = bool(pos_cfg_res.scalar_one_or_none())
-    if not pos_enabled and "pos" in access_payload["allowed_modules"]:
-        access_payload["allowed_modules"] = [m for m in access_payload["allowed_modules"] if m != "pos"]
+    mob_regs = await _get_authorized_mobile_registers(db, user.business_id, str(user.id))
+    if mob_regs:
+        if "pos" not in access_payload["allowed_modules"]:
+            access_payload["allowed_modules"].append("pos")
+        access_payload["allowed_actions"]["pos"] = ["view", "sell", "hold_sale", "open_session"]
+    else:
+        if "pos" in access_payload["allowed_modules"]:
+            access_payload["allowed_modules"] = [m for m in access_payload["allowed_modules"] if m != "pos"]
         access_payload["allowed_actions"].pop("pos", None)
     return access_payload
 
@@ -3082,14 +3175,19 @@ async def list_cash_registers(
     else:
         biz_id, _ = _require_tenant_context(authorization)
 
-    # Sincronizar cajas persistidas desde PostgreSQL
-    db_cr_res = await db.execute(select(CashRegisterModel))
+    # Sincronizar cajas persistidas desde PostgreSQL (aislado por business_id)
+    db_cr_res = await db.execute(select(CashRegisterModel).where(CashRegisterModel.business_id == biz_id))
+    db_branches_res = await db.execute(select(BranchModel.id, BranchModel.name).where(BranchModel.business_id == biz_id))
+    branch_name_map = {str(r[0]): str(r[1]) for r in db_branches_res.all()}
     for cr in db_cr_res.scalars().all():
-        b_name = next((b["name"] for b in branches_db if b["id"] == cr.branch_id), "Sucursal Asignada")
+        b_name = branch_name_map.get(str(cr.branch_id)) or next((b["name"] for b in branches_db if b["id"] == cr.branch_id), "Sucursal Asignada")
         dev_paired = bool(getattr(cr, "device_token", None))
         tok_prev = f"{cr.device_token[:12]}..." if getattr(cr, "device_token", None) else None
         p_at = cr.paired_at.isoformat() if getattr(cr, "paired_at", None) else None
         ls_at = cr.last_seen_at.isoformat() if getattr(cr, "last_seen_at", None) else None
+        reg_type = str(getattr(cr, "register_type", None) or "DESKTOP").upper()
+        persisted_users = _parse_json_str_list(getattr(cr, "allowed_user_ids", None))
+        persisted_methods = _parse_json_str_list(getattr(cr, "payment_methods", None))
 
         existing = next((r for r in cash_registers_db if r["id"] == cr.id), None)
         if not existing:
@@ -3099,13 +3197,14 @@ async def list_cash_registers(
                 "branch_id": cr.branch_id,
                 "branch_name": b_name,
                 "name": cr.name,
+                "register_type": reg_type,
                 "hardware_uuid": cr.hardware_uuid or f"HW-POS-{cr.id[:6]}",
-                "status": "CLOSED",
+                "status": "OPEN" if (reg_type == "MOBILE" and cr.is_active) else "CLOSED",
                 "is_active": cr.is_active,
                 "current_operator": None,
                 "today_sales_total": 0.0,
-                "allowed_user_ids": ["usr-admin-01"],
-                "payment_methods": ["CASH_USD", "CASH_BS", "PAGO_MOVIL", "DEBIT_CARD"],
+                "allowed_user_ids": persisted_users,
+                "payment_methods": persisted_methods,
                 "created_at": cr.created_at or datetime.utcnow(),
                 "device_paired": dev_paired,
                 "device_token_preview": tok_prev,
@@ -3117,13 +3216,15 @@ async def list_cash_registers(
                 "branch_id": cr.branch_id,
                 "branch_name": b_name,
                 "name": cr.name,
+                "register_type": reg_type,
                 "hardware_uuid": cr.hardware_uuid or existing.get("hardware_uuid"),
                 "is_active": cr.is_active,
+                "allowed_user_ids": persisted_users if getattr(cr, "allowed_user_ids", None) is not None else existing.get("allowed_user_ids", []),
+                "payment_methods": persisted_methods if getattr(cr, "payment_methods", None) is not None else existing.get("payment_methods", []),
                 "device_paired": dev_paired,
                 "device_token_preview": tok_prev,
                 "paired_at": p_at,
                 "last_seen_at": ls_at,
-                "payment_methods": existing.get("payment_methods") or ["CASH_USD", "CASH_BS", "PAGO_MOVIL", "DEBIT_CARD"]
             })
 
     registers = cash_registers_db
@@ -3161,19 +3262,23 @@ async def create_cash_register(
             break
 
     register_id = f"reg-{int(datetime.utcnow().timestamp())}"
+    reg_type = str(payload.register_type or "DESKTOP").upper()
+    if reg_type not in ("DESKTOP", "MOBILE"):
+        reg_type = "DESKTOP"
     new_r = {
         "id": register_id,
         "business_id": biz_id,
         "branch_id": payload.branch_id,
         "branch_name": branch_name,
         "name": payload.name,
+        "register_type": reg_type,
         "hardware_uuid": payload.hardware_uuid or f"HW-POS-{int(datetime.utcnow().timestamp() % 10000)}",
         "status": "CLOSED",
         "is_active": True,
         "current_operator": None,
         "today_sales_total": 0.0,
-        "allowed_user_ids": payload.allowed_user_ids or ["usr-admin-01"],
-        "payment_methods": payload.payment_methods or ["CASH_USD", "CASH_BS", "PAGO_MOVIL", "DEBIT_CARD"],
+        "allowed_user_ids": payload.allowed_user_ids or [],
+        "payment_methods": payload.payment_methods or [],
         "created_at": datetime.utcnow()
     }
 
@@ -3183,8 +3288,13 @@ async def create_cash_register(
         business_id=biz_id,
         branch_id=payload.branch_id,
         name=payload.name,
+        register_type=reg_type,
         hardware_uuid=new_r["hardware_uuid"],
-        is_active=True
+        is_active=True,
+        allowed_user_ids=json.dumps(new_r["allowed_user_ids"]),
+        payment_methods=json.dumps(new_r["payment_methods"]),
+        device_token="MOBILE_INTEGRATED" if reg_type == "MOBILE" else None,
+        paired_at=datetime.utcnow() if reg_type == "MOBILE" else None,
     )
     db.add(db_cr)
     await db.commit()
@@ -3197,31 +3307,55 @@ async def create_cash_register(
 async def update_cash_register(
     register_id: str,
     payload: CashRegisterUpdate,
+    authorization: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    # Actualizar en PostgreSQL
-    db_cr_res = await db.execute(select(CashRegisterModel).where(CashRegisterModel.id == register_id))
+    biz_id, _ = _require_tenant_context(authorization)
+    # Actualizar en PostgreSQL (aislado por business_id)
+    db_cr_res = await db.execute(
+        select(CashRegisterModel).where(
+            CashRegisterModel.id == register_id,
+            CashRegisterModel.business_id == biz_id,
+        )
+    )
     db_cr = db_cr_res.scalar_one_or_none()
+    data_updates = payload.model_dump(exclude_unset=True)
     if db_cr:
-        for k, v in payload.model_dump(exclude_unset=True).items():
-            if hasattr(db_cr, k):
+        for k, v in data_updates.items():
+            if k in ("allowed_user_ids", "payment_methods") and isinstance(v, list):
+                setattr(db_cr, k, json.dumps([str(x) for x in v]))
+            elif hasattr(db_cr, k):
                 setattr(db_cr, k, v)
         db_cr.updated_at = datetime.utcnow()
         await db.commit()
+        await db.refresh(db_cr)
 
     for i, r in enumerate(cash_registers_db):
-        if r["id"] == register_id:
-            data = payload.model_dump(exclude_unset=True)
-            if "branch_id" in data:
+        if r["id"] == register_id and r.get("business_id") == biz_id:
+            if "branch_id" in data_updates:
                 for b in branches_db:
-                    if b["id"] == data["branch_id"]:
-                        data["branch_name"] = b["name"]
+                    if b["id"] == data_updates["branch_id"]:
+                        data_updates["branch_name"] = b["name"]
                         break
-            cash_registers_db[i].update(data)
+            cash_registers_db[i].update(data_updates)
             recalculate_branch_cash_registers()
             return cash_registers_db[i]
-    return {"message": "Caja no encontrada"}
+
+    if db_cr:
+        return {
+            "id": db_cr.id,
+            "business_id": db_cr.business_id,
+            "branch_id": db_cr.branch_id,
+            "name": db_cr.name,
+            "register_type": str(getattr(db_cr, "register_type", None) or "DESKTOP").upper(),
+            "hardware_uuid": db_cr.hardware_uuid,
+            "is_active": db_cr.is_active,
+            "allowed_user_ids": _parse_json_str_list(getattr(db_cr, "allowed_user_ids", None)),
+            "payment_methods": _parse_json_str_list(getattr(db_cr, "payment_methods", None)),
+            "created_at": db_cr.created_at,
+        }
+    raise HTTPException(status_code=404, detail="Caja no encontrada")
 
 @api_router.delete("/cash-registers/{register_id}")
 async def delete_cash_register(
@@ -11600,6 +11734,36 @@ async def get_active_cash_session(
     }
 
 
+@api_router.get("/pos/mobile-register")
+async def get_my_mobile_registers(
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Retorna las Cajas Mobile activas asignadas al usuario autenticado,
+    sometidas a los mismos controles de seguridad que las cajas de escritorio.
+    """
+    verify_system_operational()
+    biz_id, usr_id = _require_tenant_context(authorization)
+    regs = await _get_authorized_mobile_registers(db, biz_id, str(usr_id))
+    return {
+        "authorized": len(regs) > 0,
+        "registers": [
+            {
+                "id": r.id,
+                "business_id": r.business_id,
+                "branch_id": r.branch_id,
+                "name": r.name,
+                "register_type": str(getattr(r, "register_type", None) or "MOBILE").upper(),
+                "is_active": bool(r.is_active),
+                "allowed_user_ids": _parse_json_str_list(getattr(r, "allowed_user_ids", None)),
+                "payment_methods": _parse_json_str_list(getattr(r, "payment_methods", None)),
+            }
+            for r in regs
+        ],
+    }
+
+
 @api_router.post("/cash-sessions/open", status_code=status.HTTP_201_CREATED)
 async def open_cash_session_web(
     payload: CashSessionOpen,
@@ -11607,13 +11771,25 @@ async def open_cash_session_web(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Abre un turno de caja desde TRIAK Manager (Módulo de Caja móvil/web).
+    Abre un turno de caja desde TRIAK Manager (Caja Mobile), validando autorización y estado activo de la caja.
     """
     verify_system_operational()
     biz_id, usr_id = _require_tenant_context(authorization)
     current_user = await get_optional_current_user(authorization, db)
 
-    branch_id = payload.branch_id
+    # Validar protocolos de seguridad de Caja Mobile (activa + usuario autorizado)
+    auth_mob_regs = await _get_authorized_mobile_registers(db, biz_id, str(usr_id))
+    if not auth_mob_regs:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes una Caja Mobile activa o autorizada. Solicita acceso en Sucursales.",
+        )
+
+    selected_mob = next(
+        (r for r in auth_mob_regs if payload.cash_register_id and r.id == payload.cash_register_id),
+        next((r for r in auth_mob_regs if payload.branch_id and r.branch_id == payload.branch_id), auth_mob_regs[0]),
+    )
+    branch_id = selected_mob.branch_id or payload.branch_id
     if not branch_id or branch_id == "all":
         b_res = await db.execute(
             select(BranchModel.id).where(BranchModel.business_id == biz_id).order_by(BranchModel.created_at.asc()).limit(1)
@@ -11650,11 +11826,12 @@ async def open_cash_session_web(
         }
 
     now_dt = datetime.utcnow()
+    selected_mob.last_seen_at = now_dt
     cs = CashSessionModel(
         id=f"sess-{uuid.uuid4().hex[:10]}",
         business_id=biz_id,
         branch_id=branch_id,
-        cash_register_id=payload.cash_register_id or "pos-mobile",
+        cash_register_id=selected_mob.id,
         user_id=usr_id,
         user_email=current_user.email if current_user else None,
         status="open",

@@ -92,7 +92,8 @@ export const PosPage: React.FC = () => {
   const [maxCreditLimit, setMaxCreditLimit] = useState<number>(1000);
   const [loading, setLoading] = useState<boolean>(true);
 
-  // Active cash session
+  // Active cash session & authorized mobile register
+  const [mobileRegister, setMobileRegister] = useState<any | null>(null);
   const [activeSession, setActiveSession] = useState<any | null>(null);
   const [showOpenSessionModal, setShowOpenSessionModal] = useState(false);
   const [openingUsd, setOpeningUsd] = useState('0');
@@ -159,11 +160,11 @@ export const PosPage: React.FC = () => {
   const loadInitialData = async (branchOverride?: string) => {
     setLoading(true);
     try {
-      const [brs, prods, clis, pms, cfg, denoms, maxCred] = await Promise.all([
+      const [brs, prods, clis, pms, cfg, denoms, maxCred, mobRegRes] = await Promise.all([
         api.getBranches().catch(() => []),
         api.getInventory().catch(() => []),
         api.getClients().catch(() => []),
-        api.getPaymentMethods().catch(() => []),
+        api.getPaymentMethods(true).catch(() => []),
         api.getExchangeRate().catch(() => null),
         api.getCashDenominations().catch(() => ({
           USD: [1, 2, 5, 10, 20, 50, 100],
@@ -171,9 +172,12 @@ export const PosPage: React.FC = () => {
           COP: [2000, 5000, 10000, 20000, 50000, 100000],
         })),
         api.getMaxClientCreditLimit().catch(() => 1000),
+        api.getMyMobileRegister().catch(() => ({ authorized: false, registers: [] })),
       ]);
+      const assignedMob = mobRegRes.authorized && mobRegRes.registers.length > 0 ? mobRegRes.registers[0] : null;
+      setMobileRegister(assignedMob);
       setBranches(brs);
-      const activeBr = branchOverride || selectedBranchId || brs[0]?.id || '';
+      const activeBr = branchOverride || assignedMob?.branch_id || selectedBranchId || brs[0]?.id || '';
       setSelectedBranchId(activeBr);
       setProducts(prods);
       setClients(clis);
@@ -215,13 +219,21 @@ export const PosPage: React.FC = () => {
     [baseCurrency, enabledCurrencies]
   );
 
-  // Payment methods filtered strictly to active currencies
+  // Payment methods filtered strictly to active system methods, active currencies, and Caja Mobile allowed methods
   const filteredPaymentMethods = useMemo(() => {
+    const allowedCodes: string[] = Array.isArray(mobileRegister?.payment_methods)
+      ? mobileRegister.payment_methods.map((c: string) => String(c).toLowerCase())
+      : [];
     return paymentMethods.filter((pm) => {
+      if (!pm.is_active) return false;
       const c = (pm.currency || 'VES').toUpperCase() as CurrencyCode;
-      return activeCurrencies.includes(c);
+      if (!activeCurrencies.includes(c)) return false;
+      if (allowedCodes.length > 0 && !allowedCodes.includes(String(pm.code || '').toLowerCase())) {
+        return false;
+      }
+      return true;
     });
-  }, [paymentMethods, activeCurrencies]);
+  }, [paymentMethods, activeCurrencies, mobileRegister]);
 
   // Cash GCD rules per currency
   const cashGcd = useMemo(
@@ -412,7 +424,8 @@ export const PosPage: React.FC = () => {
     setOpeningSession(true);
     try {
       const res = await api.openCashSession({
-        branch_id: selectedBranchId || undefined,
+        branch_id: mobileRegister?.branch_id || selectedBranchId || undefined,
+        cash_register_id: mobileRegister?.id,
         opening_balance_usd: parseFloat(openingUsd) || 0,
         opening_balance_bs: parseFloat(openingBs) || 0,
       });
@@ -770,7 +783,8 @@ export const PosPage: React.FC = () => {
       });
 
       const saleResp = await api.createSale({
-        branch_id: selectedBranchId || undefined,
+        branch_id: mobileRegister?.branch_id || selectedBranchId || undefined,
+        device_id: mobileRegister?.id,
         cash_session_id: activeSession?.id,
         client_id: selectedClient?.id,
         client_name: selectedClient?.name || 'Cliente Final',
@@ -912,7 +926,7 @@ export const PosPage: React.FC = () => {
   }, [paymentCalc.changeBase, changeMethod, cashDenoms, activeSession, convertTo]);
 
   return (
-    <div className="max-w-3xl mx-auto pb-24 sm:pb-8 relative">
+    <div className="w-full max-w-4xl mx-auto pb-8 relative">
       {/* Floating Toast */}
       {toast && (
         <div
@@ -933,10 +947,22 @@ export const PosPage: React.FC = () => {
         </div>
       )}
 
+      {!loading && !mobileRegister ? (
+        <div className="max-w-md mx-auto my-12 rounded-2xl bg-[#121214] border border-white/[0.08] p-6 text-center space-y-3">
+          <div className="w-12 h-12 rounded-2xl bg-[#FF7315]/15 text-[#FF7315] flex items-center justify-center mx-auto">
+            <Lock className="w-6 h-6" />
+          </div>
+          <h2 className="text-base font-bold text-white">Caja Mobile sin acceso</h2>
+          <p className="text-xs text-slate-400">
+            Tu usuario no tiene una Caja Mobile activa asignada. Pide al dueño autorizarte desde Sucursales.
+          </p>
+        </div>
+      ) : null}
+
       {/* =================================================================
           PASO 1: CATÁLOGO Y CARRITO (DISPOSICIÓN MOBILE-FIRST)
       ================================================================= */}
-      {step === 'catalog' && (
+      {mobileRegister && step === 'catalog' && (
         <div className="space-y-3">
           {/* Search Bar + Mobile Camera Barcode Scanner */}
           <div className="flex items-center gap-2">
@@ -1051,10 +1077,10 @@ export const PosPage: React.FC = () => {
             </div>
           )}
 
-          {/* 2-Column Mobile Product Grid */}
+          {/* Responsive Product Grid (2 cols mobile, 3 tablet, 4 desktop) */}
           {loading ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              {[1, 2, 3, 4, 5, 6].map((i) => (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
                 <div key={i} className="h-44 rounded-2xl bg-slate-900 border border-slate-800 animate-pulse" />
               ))}
             </div>
@@ -1063,7 +1089,7 @@ export const PosPage: React.FC = () => {
               No se encontraron productos.
             </div>
           ) : (
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
               {filteredProducts.map((p) => {
                 const inCartQty = cart.find((c) => c.product.id === p.id)?.quantity || 0;
                 const isService = p.product_type === 'service';
@@ -1134,8 +1160,8 @@ export const PosPage: React.FC = () => {
             </div>
           )}
 
-          {/* Sticky Bottom Cart Action Bar (Matches Reference Image) */}
-          <div className="fixed bottom-16 md:bottom-4 left-3 right-3 max-w-3xl mx-auto z-30">
+          {/* Sticky Bottom Cart Action Bar (Centered across Mobile & Desktop) */}
+          <div className="sticky bottom-3 md:bottom-4 z-30 mt-4 w-full max-w-2xl mx-auto">
             <div className="rounded-2xl bg-[#161618]/95 backdrop-blur-xl border border-white/15 p-2.5 shadow-2xl flex items-center justify-between gap-2">
               <button
                 type="button"
@@ -1172,8 +1198,8 @@ export const PosPage: React.FC = () => {
       {/* =================================================================
           PASO 2: SELECCIÓN DE MÉTODOS DE PAGO (GRID 3 COLUMNAS)
       ================================================================= */}
-      {step === 'methods' && (
-        <div className="space-y-4">
+      {mobileRegister && step === 'methods' && (
+        <div className="space-y-4 max-w-xl mx-auto">
           <div className="flex items-center justify-between">
             <button
               type="button"
@@ -1208,6 +1234,11 @@ export const PosPage: React.FC = () => {
           </div>
 
           {/* 3-Column Payment Methods Touch Grid */}
+          {filteredPaymentMethods.length === 0 ? (
+            <div className="rounded-2xl bg-[#121214] border border-white/[0.08] p-8 text-center text-xs text-slate-400">
+              No hay métodos de pago activos configurados para esta caja. Actívalos en Métodos de Pago o en Sucursales.
+            </div>
+          ) : (
           <div className="grid grid-cols-3 gap-2.5">
             {filteredPaymentMethods.map((pm) => {
               const selected = selectedMethodIds.includes(pm.id);
@@ -1233,6 +1264,7 @@ export const PosPage: React.FC = () => {
               );
             })}
           </div>
+          )}
 
           {/* Footer Buttons */}
           <div className="grid grid-cols-2 gap-3 pt-2">
@@ -1258,8 +1290,8 @@ export const PosPage: React.FC = () => {
       {/* =================================================================
           PASO 3: TOTALIZADOR DE PAGOS Y PROCESAR VENTA
       ================================================================= */}
-      {step === 'totals' && (
-        <div className="space-y-4">
+      {mobileRegister && step === 'totals' && (
+        <div className="space-y-4 max-w-xl mx-auto">
           <div className="flex items-center gap-3">
             <button
               type="button"

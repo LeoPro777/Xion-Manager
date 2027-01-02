@@ -249,6 +249,7 @@ export const BranchesPage: React.FC = () => {
     const freshBrs = await api.getBranches();
     setBranches(freshBrs);
     setShowRegisterModal(false);
+    window.dispatchEvent(new Event('xion:settings-updated'));
   };
 
   const handleDeleteRegister = async (id: string) => {
@@ -263,6 +264,7 @@ export const BranchesPage: React.FC = () => {
   const handleToggleRegisterStatus = async (id: string) => {
     const updated = await api.toggleCashRegisterStatus(id, 'Operador de Turno');
     setCashRegisters(cashRegisters.map(r => r.id === updated.id ? updated : r));
+    window.dispatchEvent(new Event('xion:settings-updated'));
   };
 
   // Cash Register Pairing (6 Dígitos) Handlers
@@ -1333,8 +1335,17 @@ export const BranchesPage: React.FC = () => {
                   >
                     <div className="space-y-1 min-w-0">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <Monitor className="w-4 h-4 text-cyan-400 shrink-0" />
+                        {reg.register_type === 'MOBILE' ? (
+                          <Smartphone className="w-4 h-4 text-[#FF7315] shrink-0" />
+                        ) : (
+                          <Monitor className="w-4 h-4 text-cyan-400 shrink-0" />
+                        )}
                         <span className="text-sm font-semibold text-slate-100 truncate">{reg.name}</span>
+                        {reg.register_type === 'MOBILE' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#FF7315]/15 text-[#FF9248] border border-[#FF7315]/30">
+                            Caja Mobile
+                          </span>
+                        )}
                         <span
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium border ${
                             reg.status === 'OPEN'
@@ -1615,8 +1626,8 @@ export const BranchesPage: React.FC = () => {
               <div>
                 <label className="block text-slate-400 font-semibold mb-1.5">Métodos de Cobro Habilitados</label>
                 <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
-                  {availablePaymentMethods.length > 0 ? (
-                    availablePaymentMethods.map(pm => {
+                  {availablePaymentMethods.filter(pm => pm.is_active).length > 0 ? (
+                    availablePaymentMethods.filter(pm => pm.is_active).map(pm => {
                       const isChecked = formRegMethods.some(m => m.toLowerCase() === pm.code.toLowerCase());
                       return (
                         <div
