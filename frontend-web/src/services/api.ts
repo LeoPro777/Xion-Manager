@@ -13,6 +13,7 @@ import {
   NotificationItem, 
   SystemSettings, 
   Role,
+  RoleAccess,
   SupplierItem,
   PurchaseRecord,
   InventoryShrinkage,
@@ -661,7 +662,7 @@ export const api = {
   },
 
   // Perfil, Preferencias del Usuario y Gestión de Sesiones JWT
-  async getUserProfile(): Promise<{ user: User; preferences: UserPreference; session?: UserSession }> {
+  async getUserProfile(): Promise<{ user: User; preferences: UserPreference; session?: UserSession; access?: RoleAccess }> {
     const token = localStorage.getItem('xion_access_token');
     const res = await authFetch('/api/v1/users/me', {
       headers: {

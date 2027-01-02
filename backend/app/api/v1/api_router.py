@@ -10,6 +10,7 @@ import logging
 
 logger = logging.getLogger("xion_manager.pos_sync")
 from app.core.config import settings
+from app.core.permissions import get_role_access_payload, enforce_permission, normalize_role
 from app.schemas.schemas import (
     AccountStatusResponse, BranchCreate, BranchUpdate, BranchResponse,
     CashRegisterCreate, CashRegisterUpdate, CashRegisterResponse,
@@ -29,7 +30,7 @@ from app.schemas.schemas import (
     StockAdjustmentDTO, CategoryCreate, CategoryResponse, SupplierPayableLedgerItem,
     GoogleAuthRequest, StandardLoginRequest, AuthTokenResponse,
     RegisterUserRequest, OnboardingCompleteRequest,
-    UserPreferenceUpdate, UserPreferenceResponse, UserSessionResponse, UserMeResponse,
+    UserPreferenceUpdate, UserPreferenceResponse, UserSessionResponse, UserMeResponse, RoleAccessResponse,
     ClientCreate, ClientUpdate, ClientResponse, ClientReceivablePaymentCreate, ClientLedgerResponse,
     SaleCreate, SaleResponse, SaleItemCreate, SalePaymentCreate, SaleRefundRequest,
     CashSessionOpen, CashSessionClose, CashSessionResponse,
@@ -225,6 +226,38 @@ def _set_pagination_headers(response: Response, total: int, page: int, limit: in
     response.headers["X-Limit"] = str(limit)
     response.headers["X-Total-Pages"] = str(total_pages)
     response.headers["X-Has-Next"] = "true" if page < total_pages else "false"
+
+
+async def _require_role_permission(
+    authorization: Optional[str],
+    module: str,
+    action: str,
+    db: AsyncSession,
+) -> tuple[str, Optional[str], str]:
+    """
+    Valida aislamiento multi-tenant (business_id) y permisos de rol en servidor.
+    Si el usuario existe en BD, toma su rol real de PostgreSQL (nunca confía en claims obsoletos).
+    """
+    biz_id, user_id = _require_tenant_context(authorization)
+    resolved_role = "CASHIER"
+    if authorization and authorization.startswith("Bearer "):
+        claims = decode_access_token(authorization.split(" ")[1]) or {}
+        resolved_role = normalize_role(claims.get("role"))
+    if user_id:
+        u_res = await db.execute(
+            select(UserModel.role, UserModel.is_active).where(
+                UserModel.id == user_id,
+                UserModel.business_id == biz_id,
+            )
+        )
+        row = u_res.first()
+        if row:
+            db_role, db_active = row
+            if not db_active:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Tu cuenta está desactivada.")
+            resolved_role = normalize_role(db_role)
+    enforce_permission(resolved_role, module, action)
+    return biz_id, user_id, resolved_role
 
 
 async def _get_business_cash_denominations(biz_id: Optional[str], db: AsyncSession) -> Dict[str, List[int]]:
@@ -520,6 +553,9 @@ async def update_exchange_rate(
     biz_id = x_business_id or (current_user.business_id if current_user else None)
     if not biz_id and authorization:
         biz_id, _ = _require_tenant_context(authorization)
+    if authorization:
+        eff_role = current_user.role if current_user else (decode_access_token(authorization.split(" ")[1]) or {}).get("role")
+        enforce_permission(eff_role, "settings", "edit")
 
     setting = None
     if biz_id:
@@ -674,6 +710,9 @@ async def update_cash_denominations(
     biz_id = x_business_id or (current_user.business_id if current_user else None)
     if not biz_id and authorization:
         biz_id, _ = _require_tenant_context(authorization)
+    if authorization:
+        eff_role = current_user.role if current_user else (decode_access_token(authorization.split(" ")[1]) or {}).get("role")
+        enforce_permission(eff_role, "settings", "edit")
 
     denoms_dict = {
         "USD": payload.USD,
@@ -2191,7 +2230,8 @@ async def get_user_profile(
                 "created_at": datetime.utcnow().isoformat()
             },
             "preferences": pref_dict,
-            "session": None
+            "session": None,
+            "access": get_role_access_payload(user.role),
         }
 
     pref_res = await db.execute(select(UserPreferenceModel).where(UserPreferenceModel.user_id == user.id))
@@ -2311,8 +2351,21 @@ async def get_user_profile(
             "created_at": user.created_at.isoformat() if user.created_at else None
         },
         "preferences": pref_dict,
-        "session": session_data
+        "session": session_data,
+        "access": get_role_access_payload(user.role),
     }
+
+
+@api_router.get("/auth/permissions", response_model=RoleAccessResponse)
+async def get_current_user_permissions(
+    auth_data: tuple[UserModel, Optional[UserSessionModel]] = Depends(get_current_user_and_session),
+):
+    """
+    Valida el rol del usuario autenticado en el servidor y retorna exclusivamente
+    los módulos y acciones permitidos para ese rol.
+    """
+    user, _ = auth_data
+    return get_role_access_payload(user.role)
 
 
 @api_router.get("/users/me/preferences", response_model=UserPreferenceResponse)
@@ -6040,7 +6093,7 @@ async def pay_purchase_debt(
     raise HTTPException(status_code=404, detail="Factura de compra no encontrada.")
 
 
-# 5. Users & Approvals
+# 5. Users & Approvals (Aislamiento estricto multi-tenant + validación de rol)
 @api_router.get("/users")
 async def list_users(
     response: Response,
@@ -6051,17 +6104,11 @@ async def list_users(
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
+    biz_id, _, _ = await _require_role_permission(authorization, "users", "view", db)
     eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=200)
-    current_user = await get_optional_current_user(authorization, db)
-    if current_user and current_user.business_id:
-        base_stmt = select(UserModel).where(
-            or_(
-                UserModel.business_id == current_user.business_id,
-                UserModel.business_id.is_(None)
-            )
-        )
-    else:
-        base_stmt = select(UserModel)
+
+    # Aislamiento estricto: SOLO usuarios pertenecientes al negocio autenticado (nunca NULL ni otros negocios)
+    base_stmt = select(UserModel).where(UserModel.business_id == biz_id)
 
     total_count = int((await db.execute(select(func.count()).select_from(base_stmt.subquery()))).scalar() or 0)
     _set_pagination_headers(response, total_count, eff_page, eff_limit)
@@ -6076,7 +6123,12 @@ async def list_users(
     })
     branch_names: Dict[str, str] = {}
     if branch_ids:
-        b_res = await db.execute(select(BranchModel.id, BranchModel.name).where(BranchModel.id.in_(branch_ids)))
+        b_res = await db.execute(
+            select(BranchModel.id, BranchModel.name).where(
+                BranchModel.id.in_(branch_ids),
+                BranchModel.business_id == biz_id,
+            )
+        )
         branch_names = {bid: bname for bid, bname in b_res.all()}
 
     out = []
@@ -6108,29 +6160,36 @@ async def update_user(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Permite al Dueño modificar usuarios, sus roles/permisos, sucursal asignada y propiedades operativas.
+    Permite al Dueño o Administrador modificar usuarios de SU PROPIO negocio (aislado por tenant).
     """
     verify_system_operational()
-    current_user = await get_optional_current_user(authorization, db)
-    owner_biz_id = (current_user.business_id if current_user else None) or payload.get("business_id")
-    user_res = await db.execute(select(UserModel).where(UserModel.id == user_id))
+    biz_id, _, actor_role = await _require_role_permission(authorization, "users", "edit", db)
+
+    user_res = await db.execute(
+        select(UserModel).where(UserModel.id == user_id, UserModel.business_id == biz_id)
+    )
     user = user_res.scalar_one_or_none()
     if not user:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado")
+        raise HTTPException(status_code=404, detail="Usuario no encontrado en este negocio.")
 
-    if not user.business_id and owner_biz_id:
-        user.business_id = owner_biz_id
+    if actor_role != "OWNER":
+        if normalize_role(user.role) == "OWNER":
+            raise HTTPException(status_code=403, detail="Solo el dueño puede modificar una cuenta de dueño.")
+        if payload.get("role") and normalize_role(payload.get("role")) == "OWNER":
+            raise HTTPException(status_code=403, detail="No tienes permisos para asignar el rol de dueño.")
 
     if "full_name" in payload and payload["full_name"]:
         user.full_name = payload["full_name"]
     if "phone" in payload:
         user.phone = payload["phone"]
     if "role" in payload and payload["role"]:
-        user.role = payload["role"]
+        user.role = normalize_role(payload["role"])
     if "branch_id" in payload:
         b_id = payload["branch_id"]
         if b_id and str(b_id).lower() not in ("all", "global", "none"):
-            b_chk = await db.execute(select(BranchModel.id).where(BranchModel.id == b_id))
+            b_chk = await db.execute(
+                select(BranchModel.id).where(BranchModel.id == b_id, BranchModel.business_id == biz_id)
+            )
             user.branch_id = b_chk.scalar_one_or_none()
         else:
             user.branch_id = None
@@ -6145,8 +6204,6 @@ async def update_user(
         user.approval_status = payload["approval_status"]
         if payload["approval_status"] == "APPROVED":
             user.is_active = True
-            if owner_biz_id:
-                user.business_id = owner_biz_id
         elif payload["approval_status"] in ("REJECTED", "REVOKED"):
             user.is_active = False
 
@@ -6161,17 +6218,16 @@ async def update_user(
 
     user.updated_at = datetime.utcnow()
     db.add(user)
-    if user.business_id:
-        await db.execute(
-            update(UserSessionModel)
-            .where(UserSessionModel.user_id == user.id)
-            .values(business_id=user.business_id)
-        )
-        await db.execute(
-            update(UserPreferenceModel)
-            .where(UserPreferenceModel.user_id == user.id)
-            .values(business_id=user.business_id)
-        )
+    await db.execute(
+        update(UserSessionModel)
+        .where(UserSessionModel.user_id == user.id)
+        .values(business_id=biz_id)
+    )
+    await db.execute(
+        update(UserPreferenceModel)
+        .where(UserPreferenceModel.user_id == user.id)
+        .values(business_id=biz_id)
+    )
     await db.commit()
     await db.refresh(user)
 
@@ -6198,17 +6254,21 @@ async def revoke_or_delete_user(
     db: AsyncSession = Depends(get_db)
 ):
     """
-    Revoca inmediatamente el acceso de un usuario/colaborador al sistema e invalida sus sesiones.
+    Revoca inmediatamente el acceso de un usuario/colaborador de este negocio e invalida sus sesiones.
     """
     verify_system_operational()
-    current_user = await get_optional_current_user(authorization, db)
-    if current_user and current_user.id == user_id:
-        raise HTTPException(status_code=400, detail="No puedes revocar tu propio acceso como dueño.")
+    biz_id, actor_user_id, actor_role = await _require_role_permission(authorization, "users", "delete", db)
+    if actor_user_id and actor_user_id == user_id:
+        raise HTTPException(status_code=400, detail="No puedes revocar tu propio acceso.")
 
-    user_res = await db.execute(select(UserModel).where(UserModel.id == user_id))
+    user_res = await db.execute(
+        select(UserModel).where(UserModel.id == user_id, UserModel.business_id == biz_id)
+    )
     user = user_res.scalar_one_or_none()
     if not user:
-        raise HTTPException(status_code=404, detail="Usuario no encontrado.")
+        raise HTTPException(status_code=404, detail="Usuario no encontrado en este negocio.")
+    if normalize_role(user.role) == "OWNER" and actor_role != "OWNER":
+        raise HTTPException(status_code=403, detail="No puedes revocar la cuenta del dueño.")
 
     user.is_active = False
     user.approval_status = "REJECTED"
@@ -6953,7 +7013,7 @@ async def get_audit_logs(
     db: AsyncSession = Depends(get_db)
 ):
     verify_system_operational()
-    biz_id, _ = _require_tenant_context(authorization)
+    biz_id, _, _ = await _require_role_permission(authorization, "audit", "view", db)
     eff_page, eff_limit, eff_offset = _resolve_pagination(page, limit, offset, default_limit=50, unpaged_limit=100)
 
     total_count = int((await db.execute(

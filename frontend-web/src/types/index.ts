@@ -1,6 +1,13 @@
 // Xion-Manager Frontend Data Types
 
 export type Role = 'OWNER' | 'ADMIN' | 'BRANCH_MANAGER' | 'SUPERVISOR' | 'CASHIER' | 'AUDITOR';
+
+export interface RoleAccess {
+  role: Role;
+  default_module: string;
+  allowed_modules: string[];
+  allowed_actions: Record<string, string[]>;
+}
 export type ApprovalStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 export type BillingCycle = 'MONTHLY' | 'SEMIANNUAL' | 'ANNUAL';
 export type TrafficLightStatus = 'ACTIVE' | 'EXPIRING_SOON' | 'GRACE_PERIOD' | 'SUSPENDED';

@@ -37,7 +37,7 @@ import {
   Globe
 } from 'lucide-react';
 import { api, applySystemPreferences } from '../services/api';
-import { NotificationItem, Role, User } from '../types';
+import { NotificationItem, Role, RoleAccess, User } from '../types';
 import { TriakLogo } from '../components/TriakLogo';
 import { useCurrency, formatRateBadgeSummary } from '../utils/currency';
 
@@ -47,6 +47,7 @@ interface LayoutProps {
   setActiveTab: (tab: string) => void;
   currentUser: User;
   setCurrentUser: (user: User) => void;
+  roleAccess?: RoleAccess | null;
   onLogout: () => void;
 }
 
@@ -56,8 +57,18 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
   setActiveTab,
   currentUser,
   setCurrentUser,
+  roleAccess,
   onLogout
 }) => {
+  const allowedModulesSet = React.useMemo<Set<string> | null>(() => {
+    if (!roleAccess || !Array.isArray(roleAccess.allowed_modules)) return null;
+    return new Set(roleAccess.allowed_modules);
+  }, [roleAccess]);
+
+  const canAccessModule = (moduleId: string): boolean => {
+    if (!allowedModulesSet) return true;
+    return allowedModulesSet.has(moduleId);
+  };
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [exchangeRate, setExchangeRate] = useState<number>(0);
   const currencyCtx = useCurrency();
@@ -252,9 +263,15 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
             </button>
           </div>
 
-          {/* Grouped Navigation Links */}
+          {/* Grouped Navigation Links (estrictamente filtrados por permisos validados en backend) */}
           <nav className="px-3 py-4 space-y-5 max-h-[calc(100vh-140px)] overflow-y-auto">
-            {navSections.map((section) => (
+            {navSections
+              .map((section) => ({
+                ...section,
+                items: section.items.filter((item) => canAccessModule(item.id)),
+              }))
+              .filter((section) => section.items.length > 0)
+              .map((section) => (
               <div key={section.title} className="space-y-1">
                 {!isCollapsed && (
                   <p className="px-3 pb-1 text-[10px] font-semibold tracking-[0.12em] text-slate-500 uppercase">
@@ -342,12 +359,16 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
           {/* Right Action Icons & Dropdowns */}
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
 
-            {/* 1. Resumen de Monedas / Tasas Activas (Clic abre Ajustes) */}
+            {/* 1. Resumen de Monedas / Tasas Activas (Clic abre Ajustes solo si tiene permiso) */}
             <button
               type="button"
-              onClick={() => setActiveTab('settings')}
-              title="Configurar monedas y tasas"
-              className="flex items-center gap-1.5 rounded-full bg-[#FF7315]/12 hover:bg-[#FF7315]/20 px-2.5 py-1 sm:px-3 sm:py-1.5 border border-[#FF7315]/30 whitespace-nowrap transition-colors"
+              onClick={() => {
+                if (canAccessModule('settings')) setActiveTab('settings');
+              }}
+              title={canAccessModule('settings') ? 'Configurar monedas y tasas' : 'Tasas activas'}
+              className={`flex items-center gap-1.5 rounded-full bg-[#FF7315]/12 px-2.5 py-1 sm:px-3 sm:py-1.5 border border-[#FF7315]/30 whitespace-nowrap transition-colors ${
+                canAccessModule('settings') ? 'hover:bg-[#FF7315]/20 cursor-pointer' : 'cursor-default'
+              }`}
             >
               <Coins className="w-3.5 h-3.5 text-[#FF7315] shrink-0" />
               <span className="font-mono text-[11px] sm:text-xs font-semibold text-[#FF9248]">
@@ -464,40 +485,46 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
               {showSettingsMenu && (
                 <div className="absolute right-0 top-12 w-60 glass-panel border border-slate-800 rounded-2xl p-2 shadow-2xl z-50 animate-in fade-in zoom-in-95 duration-150 space-y-1">
                   {/* Configuraciones */}
-                  <button
-                    onClick={() => {
-                      setActiveTab('settings');
-                      setShowSettingsMenu(false);
-                    }}
-                    className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-slate-200 hover:bg-slate-900/80 flex items-center gap-2.5 transition-colors"
-                  >
-                    <Settings className="w-4 h-4 text-cyan-400" />
-                    <span>Configuraciones</span>
-                  </button>
+                  {canAccessModule('settings') && (
+                    <button
+                      onClick={() => {
+                        setActiveTab('settings');
+                        setShowSettingsMenu(false);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-slate-200 hover:bg-slate-900/80 flex items-center gap-2.5 transition-colors"
+                    >
+                      <Settings className="w-4 h-4 text-cyan-400" />
+                      <span>Configuraciones</span>
+                    </button>
+                  )}
 
                   {/* Preferencias */}
-                  <button
-                    onClick={() => {
-                      setActiveTab('preferences');
-                      setShowSettingsMenu(false);
-                    }}
-                    className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-slate-200 hover:bg-slate-900/80 flex items-center gap-2.5 transition-colors"
-                  >
-                    <Palette className="w-4 h-4 text-cyan-400" />
-                    <span>Preferencias</span>
-                  </button>
+                  {canAccessModule('preferences') && (
+                    <button
+                      onClick={() => {
+                        setActiveTab('preferences');
+                        setShowSettingsMenu(false);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-slate-200 hover:bg-slate-900/80 flex items-center gap-2.5 transition-colors"
+                    >
+                      <Palette className="w-4 h-4 text-cyan-400" />
+                      <span>Preferencias</span>
+                    </button>
+                  )}
 
                   {/* Mi Cuenta */}
-                  <button
-                    onClick={() => {
-                      setActiveTab('billing');
-                      setShowSettingsMenu(false);
-                    }}
-                    className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-slate-200 hover:bg-slate-900/80 flex items-center gap-2.5 transition-colors"
-                  >
-                    <CreditCard className="w-4 h-4 text-cyan-400" />
-                    <span>Mi cuenta</span>
-                  </button>
+                  {canAccessModule('billing') && (
+                    <button
+                      onClick={() => {
+                        setActiveTab('billing');
+                        setShowSettingsMenu(false);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-xl text-xs font-medium text-slate-200 hover:bg-slate-900/80 flex items-center gap-2.5 transition-colors"
+                    >
+                      <CreditCard className="w-4 h-4 text-cyan-400" />
+                      <span>Mi cuenta</span>
+                    </button>
+                  )}
 
                   {/* Ayuda */}
                   <button
@@ -762,100 +789,68 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
           </div>
         )}
 
-        {/* Mobile Bottom Navigation Bar (md:hidden) */}
+        {/* Mobile Bottom Navigation Bar (md:hidden — solo módulos permitidos por el backend) */}
         <nav className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0B0D]/95 backdrop-blur-xl border-t border-white/[0.08] px-2 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] shadow-2xl">
-          <div className="grid grid-cols-5 items-center justify-around">
-            {/* 1. Panel */}
-            <button
-              onClick={() => {
-                setActiveTab('dashboard');
-                setShowMobileMoreSheet(false);
-              }}
-              className={`flex flex-col items-center justify-center py-0.5 px-1 rounded-xl transition-colors relative ${activeTab === 'dashboard'
-                  ? 'text-[#FF7315] font-semibold'
-                  : isSuspended ? 'text-slate-600' : 'text-slate-400 hover:text-slate-200'
-                }`}
-            >
-              <div className="p-1 rounded-lg relative">
-                <LayoutDashboard className="w-5 h-5" />
-                {isSuspended && <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-rose-500" />}
-              </div>
-              <span className="text-[11px] tracking-tight mt-0.5 truncate max-w-[60px]">Panel</span>
-            </button>
+          {(() => {
+            const primaryCandidates = [
+              { id: 'dashboard', label: 'Panel', icon: LayoutDashboard },
+              { id: 'branches', label: 'Sucursales', icon: Store },
+              { id: 'inventory', label: 'Inventario', icon: Package },
+              { id: 'purchases', label: 'Compras', icon: ShoppingCart },
+              { id: 'sales', label: 'Ventas', icon: ShoppingBag },
+              { id: 'clients', label: 'Clientes', icon: UserCheck },
+            ].filter((item) => canAccessModule(item.id)).slice(0, 4);
+            const primaryIds = new Set(primaryCandidates.map((p) => p.id));
 
-            {/* 2. Sucursales */}
-            <button
-              onClick={() => {
-                setActiveTab('branches');
-                setShowMobileMoreSheet(false);
-              }}
-              className={`flex flex-col items-center justify-center py-0.5 px-1 rounded-xl transition-colors relative ${activeTab === 'branches'
-                  ? 'text-[#FF7315] font-semibold'
-                  : isSuspended ? 'text-slate-600' : 'text-slate-400 hover:text-slate-200'
-                }`}
-            >
-              <div className="p-1 rounded-lg relative">
-                <Store className="w-5 h-5" />
-                {isSuspended && <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-rose-500" />}
-              </div>
-              <span className="text-[11px] tracking-tight mt-0.5 truncate max-w-[60px]">Sucursales</span>
-            </button>
+            return (
+              <div className="flex items-center justify-around">
+                {primaryCandidates.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      onClick={() => {
+                        setActiveTab(item.id);
+                        setShowMobileMoreSheet(false);
+                      }}
+                      className={`flex-1 flex flex-col items-center justify-center py-0.5 px-1 rounded-xl transition-colors relative ${
+                        isActive
+                          ? 'text-[#FF7315] font-semibold'
+                          : isSuspended ? 'text-slate-600' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <div className="p-1 rounded-lg relative">
+                        <Icon className="w-5 h-5" />
+                        {isSuspended && <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-rose-500" />}
+                      </div>
+                      <span className="text-[11px] tracking-tight mt-0.5 truncate max-w-[60px]">{item.label}</span>
+                    </button>
+                  );
+                })}
 
-            {/* 3. Inventario */}
-            <button
-              onClick={() => {
-                setActiveTab('inventory');
-                setShowMobileMoreSheet(false);
-              }}
-              className={`flex flex-col items-center justify-center py-0.5 px-1 rounded-xl transition-colors relative ${activeTab === 'inventory'
-                  ? 'text-[#FF7315] font-semibold'
-                  : isSuspended ? 'text-slate-600' : 'text-slate-400 hover:text-slate-200'
-                }`}
-            >
-              <div className="p-1 rounded-lg relative">
-                <Package className="w-5 h-5" />
-                {isSuspended && <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-rose-500" />}
+                {/* Más Módulos */}
+                <button
+                  onClick={() => setShowMobileMoreSheet(!showMobileMoreSheet)}
+                  className={`flex-1 flex flex-col items-center justify-center py-0.5 px-1 rounded-xl transition-colors relative ${
+                    showMobileMoreSheet || !primaryIds.has(activeTab)
+                      ? 'text-[#FF7315] font-semibold'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <div className="p-1 rounded-lg relative">
+                    <Menu className="w-5 h-5" />
+                    {isSuspended ? (
+                      <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-[#0B0B0D] animate-pulse" />
+                    ) : !primaryIds.has(activeTab) ? (
+                      <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#FF7315] ring-2 ring-[#0B0B0D]" />
+                    ) : null}
+                  </div>
+                  <span className="text-[11px] tracking-tight mt-0.5 truncate max-w-[60px]">Más</span>
+                </button>
               </div>
-              <span className="text-[11px] tracking-tight mt-0.5 truncate max-w-[60px]">Inventario</span>
-            </button>
-
-            {/* 4. Compras */}
-            <button
-              onClick={() => {
-                setActiveTab('purchases');
-                setShowMobileMoreSheet(false);
-              }}
-              className={`flex flex-col items-center justify-center py-0.5 px-1 rounded-xl transition-colors relative ${activeTab === 'purchases'
-                  ? 'text-[#FF7315] font-semibold'
-                  : isSuspended ? 'text-slate-600' : 'text-slate-400 hover:text-slate-200'
-                }`}
-            >
-              <div className="p-1 rounded-lg relative">
-                <ShoppingCart className="w-5 h-5" />
-                {isSuspended && <span className="absolute top-0 right-0 w-1.5 h-1.5 rounded-full bg-rose-500" />}
-              </div>
-              <span className="text-[11px] tracking-tight mt-0.5 truncate max-w-[60px]">Compras</span>
-            </button>
-
-            {/* 5. Más Módulos */}
-            <button
-              onClick={() => setShowMobileMoreSheet(!showMobileMoreSheet)}
-              className={`flex flex-col items-center justify-center py-0.5 px-1 rounded-xl transition-colors relative ${showMobileMoreSheet || !['dashboard', 'branches', 'inventory', 'purchases'].includes(activeTab)
-                  ? 'text-[#FF7315] font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
-                }`}
-            >
-              <div className="p-1 rounded-lg relative">
-                <Menu className="w-5 h-5" />
-                {isSuspended ? (
-                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-[#0B0B0D] animate-pulse" />
-                ) : !['dashboard', 'branches', 'inventory', 'purchases'].includes(activeTab) ? (
-                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#FF7315] ring-2 ring-[#0B0B0D]" />
-                ) : null}
-              </div>
-              <span className="text-[11px] tracking-tight mt-0.5 truncate max-w-[60px]">Más</span>
-            </button>
-          </div>
+            );
+          })()}
         </nav>
 
         {/* Mobile More Sheet Modal (md:hidden) */}
@@ -882,7 +877,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
                 </button>
               </div>
 
-              {/* Grid of Secondary Modules */}
+              {/* Grid of Secondary Modules (filtrados por permisos del backend) */}
               <div className="grid grid-cols-2 gap-2 text-xs">
                 {[
                   { id: 'sales', label: 'Ventas', icon: ShoppingBag },
@@ -895,7 +890,8 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
                   { id: 'audit', label: 'Actividad', icon: ShieldCheck },
                   { id: 'billing', label: 'Mi Cuenta', icon: CreditCard, highlight: isSuspended },
                   { id: 'settings', label: 'Configuraciones', icon: Settings },
-                ].map((item) => {
+                  { id: 'preferences', label: 'Preferencias', icon: Palette },
+                ].filter((item) => canAccessModule(item.id)).map((item) => {
                   const Icon = item.icon;
                   const isActive = activeTab === item.id;
                   const isItemLocked = isSuspended && item.id !== 'billing';

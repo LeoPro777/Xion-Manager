@@ -851,10 +851,20 @@ class UserSessionResponse(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
+class RoleAccessResponse(BaseModel):
+    role: str
+    default_module: str
+    allowed_modules: List[str] = Field(default_factory=list)
+    allowed_actions: Dict[str, List[str]] = Field(default_factory=dict)
+
+    model_config = ConfigDict(extra="ignore")
+
+
 class UserMeResponse(BaseModel):
     user: Dict[str, Any]
     preferences: Optional[UserPreferenceResponse] = None
     session: Optional[UserSessionResponse] = None
+    access: Optional[RoleAccessResponse] = None
 
     model_config = ConfigDict(extra="ignore")
 

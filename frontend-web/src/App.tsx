@@ -20,7 +20,7 @@ import { PublicCatalogPage } from './pages/PublicCatalogPage';
 import { OnboardingWizardModal } from './components/OnboardingWizardModal';
 import { AppLoadingScreen } from './components/AppLoadingScreen';
 import { PendingPairingScreen } from './components/PendingPairingScreen';
-import { User } from './types';
+import { RoleAccess, User } from './types';
 import { api, applySystemPreferences } from './services/api';
 
 export const App: React.FC = () => {
@@ -38,6 +38,15 @@ export const App: React.FC = () => {
   const [isPreloading, setIsPreloading] = useState<boolean>(false);
   const [preloadPercent, setPreloadPercent] = useState<number>(0);
   const [preloadStatus, setPreloadStatus] = useState<string>('Inicializando plataforma...');
+  const [roleAccess, setRoleAccess] = useState<RoleAccess | null>(null);
+  const [isVerifyingAccess, setIsVerifyingAccess] = useState<boolean>(() => {
+    try {
+      const token = localStorage.getItem('xion_access_token');
+      return Boolean(token && !api.isTokenExpired(token));
+    } catch {
+      return false;
+    }
+  });
   // 1. Restaurar sesión de forma síncrona desde localStorage para evitar parpadeos y redirección al Login
   const [currentUser, setCurrentUser] = useState<User | null>(() => {
     try {
@@ -62,8 +71,47 @@ export const App: React.FC = () => {
   });
 
   const handleTabChange = (tab: string) => {
+    if (roleAccess && !roleAccess.allowed_modules.includes(tab)) {
+      const fallback = roleAccess.default_module || roleAccess.allowed_modules[0] || 'dashboard';
+      setActiveTab(fallback);
+      localStorage.setItem('xion_active_tab', fallback);
+      return;
+    }
     setActiveTab(tab);
     localStorage.setItem('xion_active_tab', tab);
+  };
+
+  const applyServerAccess = (access?: RoleAccess | null) => {
+    if (!access || !Array.isArray(access.allowed_modules)) return;
+    setRoleAccess(access);
+    setActiveTab((prev) => {
+      const next = access.allowed_modules.includes(prev)
+        ? prev
+        : access.default_module || access.allowed_modules[0] || 'dashboard';
+      localStorage.setItem('xion_active_tab', next);
+      return next;
+    });
+  };
+
+  const verifyUserAndPermissionsFromBackend = async (): Promise<boolean> => {
+    setIsVerifyingAccess(true);
+    try {
+      const profile = await api.getUserProfile();
+      if (profile?.user) {
+        handleUpdateUser(profile.user);
+      }
+      if (profile?.access) {
+        applyServerAccess(profile.access);
+      }
+      return true;
+    } catch (err: any) {
+      if (err?.status === 401 || err?.message?.includes('401')) {
+        handleLogout();
+      }
+      return false;
+    } finally {
+      setIsVerifyingAccess(false);
+    }
   };
 
   const handleUpdateUser = (user: User | null) => {
@@ -78,6 +126,8 @@ export const App: React.FC = () => {
   const handleLogout = () => {
     api.logout();
     setCurrentUser(null);
+    setRoleAccess(null);
+    setIsVerifyingAccess(false);
   };
 
   useEffect(() => {
@@ -87,18 +137,10 @@ export const App: React.FC = () => {
         handleLogout();
         return;
       }
-      // Revalidar sesión en segundo plano sin interrumpir al usuario
-      api.getUserProfile()
-        .then((profile) => {
-          if (profile?.user) {
-            handleUpdateUser(profile.user);
-          }
-        })
-        .catch((err) => {
-          if (err?.status === 401 || err?.message?.includes('401')) {
-            handleLogout();
-          }
-        });
+      // Validación estricta en backend ANTES de renderizar módulos: rol + módulos/acciones permitidas
+      verifyUserAndPermissionsFromBackend();
+    } else {
+      setIsVerifyingAccess(false);
     }
 
     api.getPreferences().then(applySystemPreferences);
@@ -118,19 +160,22 @@ export const App: React.FC = () => {
         return;
       }
       setIsPreloading(true);
+      setPreloadPercent(25);
+      setPreloadStatus('Verificando permisos de tu cuenta...');
+      await verifyUserAndPermissionsFromBackend();
       await api.preloadCoreModules((pct, msg) => {
-        setPreloadPercent(pct);
+        setPreloadPercent(Math.max(30, pct));
         setPreloadStatus(msg);
       });
       setIsPreloading(false);
     }
   };
 
-  if (isPreloading) {
+  if (isPreloading || (currentUser && isVerifyingAccess && !roleAccess)) {
     return (
       <AppLoadingScreen 
-        progressPercent={preloadPercent}
-        statusLabel={preloadStatus}
+        progressPercent={isPreloading ? preloadPercent : 45}
+        statusLabel={isPreloading ? preloadStatus : 'Verificando permisos de tu cuenta...'}
       />
     );
   }
@@ -169,15 +214,21 @@ export const App: React.FC = () => {
     return (
       <OnboardingWizardModal
         currentUser={currentUser}
-        onCompleted={(updatedUser) => {
+        onCompleted={async (updatedUser) => {
           handleUpdateUser(updatedUser);
+          await verifyUserAndPermissionsFromBackend();
         }}
       />
     );
   }
 
+  const effectiveTab =
+    roleAccess && !roleAccess.allowed_modules.includes(activeTab)
+      ? roleAccess.default_module || roleAccess.allowed_modules[0] || 'dashboard'
+      : activeTab;
+
   const renderContent = () => {
-    switch (activeTab) {
+    switch (effectiveTab) {
       case 'dashboard':
         return <DashboardPage />;
       case 'sales':
@@ -216,10 +267,11 @@ export const App: React.FC = () => {
 
   return (
     <DashboardLayout
-      activeTab={activeTab}
+      activeTab={effectiveTab}
       setActiveTab={handleTabChange}
       currentUser={currentUser}
       setCurrentUser={handleUpdateUser}
+      roleAccess={roleAccess}
       onLogout={handleLogout}
     >
       {renderContent()}
