@@ -48,22 +48,23 @@ async def run_auto_migrations() -> None:
                 existing_cols.setdefault(str(tbl), set()).add(str(col))
 
         added = 0
-        for table_name, table in Base.metadata.tables.items():
-            present = existing_cols.get(table_name)
+        for _, table in Base.metadata.tables.items():
+            raw_table_name = table.name
+            present = existing_cols.get(raw_table_name)
             if present is None:
                 continue
             for col in table.columns:
                 if col.name in present:
                     continue
                 pg_type = _pg_column_type(col)
-                sql = f'ALTER TABLE public."{table_name}" ADD COLUMN IF NOT EXISTS "{col.name}" {pg_type};'
+                sql = f'ALTER TABLE public."{raw_table_name}" ADD COLUMN IF NOT EXISTS "{col.name}" {pg_type};'
                 try:
                     async with engine.begin() as mig_conn:
                         await mig_conn.execute(text(sql))
                     added += 1
-                    print(f"[MIGRATE] + {table_name}.{col.name} ({pg_type})")
+                    print(f"[MIGRATE] + {raw_table_name}.{col.name} ({pg_type})")
                 except Exception as exc:
-                    print(f"[MIGRATE] Aviso en {table_name}.{col.name}: {exc}")
+                    print(f"[MIGRATE] Aviso en {raw_table_name}.{col.name}: {exc}")
 
         print(f"[MIGRATE] Auto-migración PostgreSQL completada ({added} columna(s) nuevas aplicadas).")
     else:

@@ -247,6 +247,7 @@ async def on_startup():
                 "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS bs_rate_mode VARCHAR(20) DEFAULT 'MANUAL';",
                 "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS enable_pos_module BOOLEAN DEFAULT FALSE;",
                 "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS cash_advance_enabled BOOLEAN NOT NULL DEFAULT TRUE;",
+                "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS cash_advance_allow_usd BOOLEAN NOT NULL DEFAULT FALSE;",
                 "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS cash_advance_commission_type VARCHAR(20) NOT NULL DEFAULT 'percentage';",
                 "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS cash_advance_commission_value NUMERIC(12, 4) NOT NULL DEFAULT 0.0;",
                 "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS cash_advance_require_supervisor BOOLEAN NOT NULL DEFAULT FALSE;",
