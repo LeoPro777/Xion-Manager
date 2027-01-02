@@ -69,6 +69,7 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
     };
     cash_advance_config?: {
       enabled: boolean;
+      allow_usd?: boolean;
       commission_type: 'none' | 'percentage' | 'fixed';
       commission_value: number;
       require_supervisor: boolean;
@@ -98,7 +99,7 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
 
   // Modal 3: Avance de Efectivo (Canje de Métodos de Pago)
   const [showAdvanceModal, setShowAdvanceModal] = useState(false);
-  const [caCurrency, setCaCurrency] = useState<'USD' | 'VES'>('USD');
+  const [caCurrency, setCaCurrency] = useState<'USD' | 'VES'>('VES');
   const [caBillCounts, setCaBillCounts] = useState<Record<number, number>>({});
   const [caMethodId, setCaMethodId] = useState<string>('');
   const [caReference, setCaReference] = useState<string>('');
@@ -198,10 +199,12 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
   const copRate = Number(exchangeRates.COP || 4200);
   const advCfg = summary.cash_advance_config || {
     enabled: true,
+    allow_usd: false,
     commission_type: 'percentage' as const,
     commission_value: 0,
     require_supervisor: false,
   };
+  const allowUsdAdvance = Boolean(advCfg.allow_usd);
 
   // Cálculos en vivo para Modal de Avance de Efectivo
   const caCashAmount = useMemo(
@@ -240,7 +243,7 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
   }, [caCashAmount, caCurrency, vesRate, copRate, advCfg, selectedDigitalMethod]);
 
   const openAdvanceModal = () => {
-    const defaultCurr: 'USD' | 'VES' = activeCurrencies.includes('USD') ? 'USD' : 'VES';
+    const defaultCurr: 'USD' | 'VES' = allowUsdAdvance && !activeCurrencies.includes('VES') ? 'USD' : 'VES';
     setCaCurrency(defaultCurr);
     const init: Record<number, number> = {};
     (cashDenoms[defaultCurr] || []).forEach((d) => {
@@ -498,7 +501,7 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
   const advSummary = summary.cash_advances_summary;
 
   return (
-    <div className="w-full max-w-3xl mx-auto pb-8 space-y-4">
+    <div className="w-full max-w-6xl mx-auto pb-8 space-y-4">
       {/* Toast */}
       {toast && (
         <div
@@ -519,76 +522,73 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
         </div>
       )}
 
-      {/* Encabezado: Caja + Fecha */}
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h1 className="text-lg font-bold text-white leading-tight">Caja</h1>
-          <p className="text-[11px] text-slate-400 mt-0.5">{formattedNow}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => loadData(true)}
-          disabled={refreshing}
-          aria-label="Actualizar"
-          className="min-w-[44px] min-h-[44px] rounded-xl bg-[#121214] border border-white/[0.08] text-slate-300 hover:text-white flex items-center justify-center active:scale-95 transition"
-        >
-          <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin' : ''}`} />
-        </button>
-      </div>
+      {/* Barra Superior (Disposición PC 1 línea + Mobile compacta sin cabecera redundante) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="rounded-xl bg-[#121214] border border-white/[0.08] px-3 py-1.5 flex items-center gap-2.5">
+            <div className="flex items-center gap-2 text-xs font-semibold">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  summary.active ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                }`}
+              />
+              <span className={summary.active ? 'text-emerald-300' : 'text-slate-300'}>
+                {summary.active ? 'Caja Abierta' : 'Caja Cerrada'}
+              </span>
+            </div>
 
-      {/* Barra de Estado y Apertura / Cierre de Caja (MISMO BOTÓN) + Avance de Efectivo */}
-      <div className="rounded-2xl bg-[#121214] border border-white/[0.08] p-3 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2 text-xs font-semibold">
-          <span
-            className={`w-2.5 h-2.5 rounded-full ${
-              summary.active ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
-            }`}
-          />
-          <span className={summary.active ? 'text-emerald-300' : 'text-slate-300'}>
-            {summary.active ? 'Caja Abierta' : 'Caja Cerrada'}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 flex-wrap">
-          {!summary.active ? (
-            <button
-              type="button"
-              disabled={!mobileRegister}
-              onClick={() => setShowOpenModal(true)}
-              className="min-h-[44px] px-4 rounded-xl bg-[#FF7315] hover:bg-[#e5630c] disabled:opacity-40 text-white text-xs font-bold transition active:scale-95"
-            >
-              Abrir Caja
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={openCloseModal}
-              className="min-h-[44px] px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold inline-flex items-center gap-1.5 transition active:scale-95"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span>Cerrar Caja</span>
-            </button>
-          )}
+            {!summary.active ? (
+              <button
+                type="button"
+                disabled={!mobileRegister}
+                onClick={() => setShowOpenModal(true)}
+                className="min-h-[36px] px-3.5 rounded-lg bg-[#FF7315] hover:bg-[#e5630c] disabled:opacity-40 text-white text-xs font-bold transition active:scale-95"
+              >
+                Abrir Caja
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={openCloseModal}
+                className="min-h-[36px] px-3.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/35 text-rose-300 text-xs font-bold inline-flex items-center gap-1.5 transition active:scale-95"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Cerrar Caja</span>
+              </button>
+            )}
+          </div>
 
           {advCfg.enabled && (
             <button
               type="button"
               disabled={!summary.active}
-              title={!summary.active ? 'Abre la caja primero para registrar un Avance de Efectivo' : 'Avance de Efectivo'}
               onClick={openAdvanceModal}
-              className="min-h-[44px] px-3.5 rounded-xl bg-slate-900 border border-slate-800 hover:border-[#FF7315]/50 disabled:opacity-40 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition"
+              className="min-h-[44px] px-3.5 rounded-xl bg-[#121214] border border-white/[0.08] hover:border-[#FF7315]/50 disabled:opacity-40 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 transition"
             >
               <ArrowLeftRight className="w-3.5 h-3.5 text-[#FF7315]" />
               <span>Avance de Efectivo</span>
             </button>
           )}
         </div>
+
+        <div className="hidden md:flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <span>{formattedNow}</span>
+          <button
+            type="button"
+            onClick={() => loadData(true)}
+            disabled={refreshing}
+            aria-label="Actualizar"
+            className="p-2 rounded-lg bg-[#121214] border border-white/[0.08] text-slate-400 hover:text-white transition"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+          </button>
+        </div>
       </div>
 
-      {/* Cuadrícula 2x de Métodos de Pago Activos del Sistema */}
+      {/* Cuadrícula de Métodos de Pago (2 cols Mobile / 4 cols PC) */}
       {loading ? (
-        <div className="grid grid-cols-2 gap-3">
-          {[1, 2, 3, 4, 5, 6].map((i) => (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
             <div key={i} className="h-24 rounded-2xl bg-[#121214] border border-white/[0.06] animate-pulse" />
           ))}
         </div>
@@ -597,19 +597,19 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
           No hay métodos de pago activos asignados a tu caja.
         </div>
       ) : (
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
           {visibleMethods.map((pm, idx) => {
             const key = String(pm.code || '').toUpperCase();
             const stat = summary.by_method[key];
             const amtUsd = stat?.total_usd || 0;
             const amtBs = stat?.total_bs || amtUsd * vesRate;
-            const isLastOdd = visibleMethods.length % 2 === 1 && idx === visibleMethods.length - 1;
+            const isLastOddMobile = visibleMethods.length % 2 === 1 && idx === visibleMethods.length - 1;
 
             return (
               <div
                 key={pm.id}
-                className={`rounded-2xl bg-[#121214] border border-white/[0.08] p-3.5 space-y-2 ${
-                  isLastOdd ? 'col-span-2' : ''
+                className={`rounded-2xl bg-[#121214] border border-white/[0.08] p-4 space-y-2.5 ${
+                  isLastOddMobile ? 'col-span-2 md:col-span-1' : ''
                 }`}
               >
                 <div className="flex items-center gap-2 min-w-0">
@@ -668,21 +668,23 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
           </div>
         </div>
 
-        <div className="text-right shrink-0">
-          <div className="text-[10px] font-semibold uppercase text-slate-500">TOTAL {baseCurrency}:</div>
-          <div className="text-base font-black font-mono text-white">
-            {formatBase(summary.totals.total_usd)}
+        <div className="flex items-center gap-5 text-right shrink-0">
+          <div>
+            <div className="text-[10px] font-semibold uppercase text-slate-500">TOTAL {baseCurrency}</div>
+            <div className="text-base md:text-lg font-black font-mono text-white">
+              {formatBase(summary.totals.total_usd)}
+            </div>
           </div>
           {activeCurrencies.includes('VES') && (
-            <>
-              <div className="text-[10px] font-semibold uppercase text-slate-500 mt-1">TOTAL BS:</div>
-              <div className="text-xs font-bold font-mono text-slate-300">
+            <div>
+              <div className="text-[10px] font-semibold uppercase text-slate-500">TOTAL BS</div>
+              <div className="text-base md:text-lg font-bold font-mono text-slate-200">
                 {summary.totals.total_bs.toLocaleString('es-VE', {
                   minimumFractionDigits: 2,
                   maximumFractionDigits: 2,
                 })}
               </div>
-            </>
+            </div>
           )}
         </div>
       </div>
@@ -1031,24 +1033,19 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
       )}
 
       {/* =================================================================
-          MODAL 3: AVANCE DE EFECTIVO (CANJE DE MÉTODOS DE PAGO)
+          MODAL 3: AVANCE DE EFECTIVO (MINIMALISTA)
       ================================================================= */}
       {showAdvanceModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
           <form
             onSubmit={handleConfirmAdvanceClick}
-            className="w-full sm:max-w-2xl rounded-t-3xl sm:rounded-2xl bg-[#121214] border border-white/10 p-5 space-y-4 max-h-[92vh] overflow-y-auto"
+            className="w-full sm:max-w-xl rounded-t-3xl sm:rounded-2xl bg-[#121214] border border-white/10 p-4 sm:p-5 space-y-4 max-h-[92vh] overflow-y-auto"
           >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="text-base font-bold text-white flex items-center gap-2">
-                  <ArrowLeftRight className="w-4 h-4 text-[#FF7315]" />
-                  <span>Avance de Efectivo</span>
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Canje de Métodos de Pago — Registra la salida exacta de billetes y el ingreso en el método digital.
-                </p>
-              </div>
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-bold text-white flex items-center gap-2">
+                <ArrowLeftRight className="w-4 h-4 text-[#FF7315]" />
+                <span>Avance de Efectivo</span>
+              </h2>
               <button
                 type="button"
                 onClick={() => setShowAdvanceModal(false)}
@@ -1059,14 +1056,12 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Columna Izquierda: Moneda de Salida + Billetes a Entregar */}
+              {/* Columna Izquierda: Salida + Billetes */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-bold uppercase text-slate-300">
-                    1. MONEDA DE SALIDA (EFECTIVO)
-                  </span>
+                  <span className="text-[11px] font-bold uppercase text-slate-400">Salida</span>
                   <span className="px-2 py-0.5 rounded-lg bg-slate-900 border border-slate-800 text-[10px] font-mono text-slate-300">
-                    Disponible:{' '}
+                    Disp:{' '}
                     {caCurrency === 'USD'
                       ? `$${caAvailableCash.toFixed(2)}`
                       : `Bs ${caAvailableCash.toFixed(2)}`}
@@ -1077,15 +1072,18 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
                   {activeCurrencies.includes('USD') && (
                     <button
                       type="button"
-                      onClick={() => handleSwitchCaCurrency('USD')}
+                      disabled={!allowUsdAdvance}
+                      onClick={() => allowUsdAdvance && handleSwitchCaCurrency('USD')}
                       className={`min-h-[44px] rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition ${
-                        caCurrency === 'USD'
+                        !allowUsdAdvance
+                          ? 'bg-slate-950/50 border-slate-800/60 text-slate-600 cursor-not-allowed'
+                          : caCurrency === 'USD'
                           ? 'bg-[#FF7315] border-[#FF7315] text-white'
                           : 'bg-slate-950 border-slate-800 text-slate-300'
                       }`}
                     >
-                      <Banknote className="w-4 h-4" />
-                      <span>Efectivo USD ($)</span>
+                      {!allowUsdAdvance ? <Lock className="w-3.5 h-3.5" /> : <Banknote className="w-4 h-4" />}
+                      <span>USD ($)</span>
                     </button>
                   )}
                   {activeCurrencies.includes('VES') && (
@@ -1099,15 +1097,12 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
                       }`}
                     >
                       <Banknote className="w-4 h-4" />
-                      <span>Efectivo Bs.</span>
+                      <span>Bs.</span>
                     </button>
                   )}
                 </div>
 
-                <div className="text-[11px] font-bold uppercase text-slate-300 pt-1">
-                  2. BILLETES A ENTREGAR
-                </div>
-                <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+                <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
                   {(cashDenoms[caCurrency] || []).map((denom) => {
                     const qty = caBillCounts[denom] || 0;
                     const rowSum = denom * qty;
@@ -1117,7 +1112,7 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
                         key={denom}
                         className="rounded-xl bg-slate-950/70 border border-white/[0.08] px-3 py-2 flex items-center justify-between gap-2"
                       >
-                        <span className="text-xs font-bold font-mono text-white min-w-[58px]">
+                        <span className="text-xs font-bold font-mono text-white min-w-[54px]">
                           {prefix}
                           {denom}
                         </span>
@@ -1134,7 +1129,7 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
                           }}
                           className="w-20 min-h-[38px] rounded-lg bg-slate-900 border border-slate-800 focus:border-[#FF7315] text-center font-mono font-bold text-xs text-white focus:outline-none"
                         />
-                        <span className="text-xs font-mono text-slate-300 min-w-[74px] text-right">
+                        <span className="text-xs font-mono text-slate-300 min-w-[68px] text-right">
                           {prefix}
                           {rowSum.toFixed(2)}
                         </span>
@@ -1144,21 +1139,17 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
                 </div>
 
                 <div className="rounded-xl bg-[#FF7315]/10 border border-[#FF7315]/30 px-3.5 py-2.5 flex items-center justify-between">
-                  <span className="text-[11px] font-bold uppercase text-[#FF9248]">
-                    EFECTIVO A ENTREGAR (SALIDA)
-                  </span>
+                  <span className="text-[11px] font-bold uppercase text-[#FF9248]">Salida</span>
                   <span className="text-base font-black font-mono text-[#FF9248]">
                     {caCurrency === 'USD' ? `$${caCashAmount.toFixed(2)}` : `Bs ${caCashAmount.toFixed(2)}`}
                   </span>
                 </div>
               </div>
 
-              {/* Columna Derecha: Método Digital + Desglose + Referencia */}
+              {/* Columna Derecha: Entrada + Resumen + Referencia */}
               <div className="space-y-3">
                 <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-300 mb-1.5">
-                    3. MÉTODO DE ENTRADA (DIGITAL)
-                  </label>
+                  <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1.5">Entrada</label>
                   <select
                     value={selectedDigitalMethod?.code || ''}
                     onChange={(e) => setCaMethodId(e.target.value)}
@@ -1172,24 +1163,15 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
                   </select>
                 </div>
 
-                {/* Desglose en Vivo */}
-                <div className="rounded-2xl bg-slate-950/70 border border-white/[0.08] p-3.5 space-y-2 text-xs">
+                <div className="rounded-2xl bg-slate-950/70 border border-white/[0.08] p-3 space-y-1.5 text-xs">
                   <div className="flex justify-between">
-                    <span className="text-slate-400">Efectivo a entregar (Salida)</span>
+                    <span className="text-slate-400">Salida</span>
                     <span className="font-mono font-bold text-white">
                       {caCurrency === 'USD' ? `$${caCashAmount.toFixed(2)}` : `Bs ${caCashAmount.toFixed(2)}`}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-400">
-                      Comisión aplicada (
-                      {advCfg.commission_type === 'none' || advCfg.commission_value === 0
-                        ? 'Sin comisión'
-                        : advCfg.commission_type === 'percentage'
-                        ? `${advCfg.commission_value}%`
-                        : `$${advCfg.commission_value} fijo`}
-                      )
-                    </span>
+                    <span className="text-slate-400">Comisión</span>
                     <span className="font-mono font-bold text-emerald-400">
                       {caCurrency === 'USD'
                         ? `$${caCalc.commCash.toFixed(2)}`
@@ -1197,13 +1179,11 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
                     </span>
                   </div>
                   <div className="flex justify-between text-[11px]">
-                    <span className="text-slate-500">Tasa BCV aplicada</span>
-                    <span className="font-mono text-slate-300">Bs {vesRate.toFixed(2)} / $</span>
+                    <span className="text-slate-500">Tasa</span>
+                    <span className="font-mono text-slate-300">Bs {vesRate.toFixed(2)}</span>
                   </div>
                   <div className="pt-2 border-t border-white/[0.08] flex items-center justify-between">
-                    <span className="text-[11px] font-bold uppercase text-white">
-                      TOTAL A RECIBIR ({selectedDigitalMethod?.name || 'DIGITAL'})
-                    </span>
+                    <span className="text-[11px] font-bold uppercase text-white">Recibir</span>
                     <span className="text-lg font-black font-mono text-[#FF9248]">
                       {caCalc.pmCurr === 'USD'
                         ? `$${caCalc.receivedAmount.toFixed(2)}`
@@ -1215,39 +1195,34 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
                 </div>
 
                 {caInsufficientFunds && (
-                  <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-2.5 text-[11px] text-rose-300 font-medium">
-                    Fondos insuficientes en gaveta para entregar ese monto en efectivo.
+                  <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-2 text-[11px] text-rose-300 font-medium text-center">
+                    Fondos insuficientes
                   </div>
                 )}
 
                 <div>
-                  <label className="block text-[11px] font-bold uppercase text-slate-300 mb-1">
-                    4. N° DE REFERENCIA / LOTE *
-                  </label>
+                  <label className="block text-[11px] font-bold uppercase text-slate-400 mb-1">Referencia *</label>
                   <input
                     type="text"
                     required
                     value={caReference}
                     onChange={(e) => setCaReference(e.target.value)}
-                    placeholder="Ej: 00482917 o Lote #12"
+                    placeholder="N° de referencia"
                     className="w-full min-h-[44px] px-3 rounded-xl bg-slate-950 border border-slate-800 focus:border-[#FF7315] text-xs font-mono text-white focus:outline-none"
                   />
                 </div>
 
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-400 mb-1">Nota (Opcional)</label>
-                  <input
-                    type="text"
-                    value={caNotes}
-                    onChange={(e) => setCaNotes(e.target.value)}
-                    placeholder="Observación breve del canje"
-                    className="w-full min-h-[42px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none"
-                  />
-                </div>
+                <input
+                  type="text"
+                  value={caNotes}
+                  onChange={(e) => setCaNotes(e.target.value)}
+                  placeholder="Nota (opcional)"
+                  className="w-full min-h-[40px] px-3 rounded-xl bg-slate-950 border border-slate-800 text-xs text-white focus:outline-none"
+                />
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-white/[0.08]">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/[0.08]">
               <button
                 type="button"
                 onClick={() => setShowAdvanceModal(false)}
@@ -1266,7 +1241,7 @@ export const SellerDashboardPage: React.FC<SellerDashboardPageProps> = () => {
                 }
                 className="min-h-[44px] px-5 rounded-xl bg-[#FF7315] hover:bg-[#e5630c] disabled:opacity-40 text-white text-xs font-bold"
               >
-                {submittingAdvance ? 'Procesando...' : 'Confirmar Avance de Efectivo'}
+                {submittingAdvance ? 'Guardando...' : 'Confirmar'}
               </button>
             </div>
           </form>

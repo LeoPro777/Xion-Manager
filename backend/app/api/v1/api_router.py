@@ -507,6 +507,7 @@ async def get_exchange_rate(
             "auto_sync_pos": bool(setting.auto_sync_pos),
             "enable_pos_module": bool(getattr(setting, "enable_pos_module", False)),
             "cash_advance_enabled": bool(getattr(setting, "cash_advance_enabled", True)),
+            "cash_advance_allow_usd": bool(getattr(setting, "cash_advance_allow_usd", False)),
             "cash_advance_commission_type": str(getattr(setting, "cash_advance_commission_type", "percentage") or "percentage"),
             "cash_advance_commission_value": float(getattr(setting, "cash_advance_commission_value", 0.0) or 0.0),
             "cash_advance_require_supervisor": bool(getattr(setting, "cash_advance_require_supervisor", False)),
@@ -643,6 +644,7 @@ async def update_exchange_rate(
                 auto_sync_pos=payload.auto_sync_pos,
                 enable_pos_module=bool(payload.enable_pos_module) if payload.enable_pos_module is not None else False,
                 cash_advance_enabled=bool(payload.cash_advance_enabled) if payload.cash_advance_enabled is not None else True,
+                cash_advance_allow_usd=bool(payload.cash_advance_allow_usd) if payload.cash_advance_allow_usd is not None else False,
                 cash_advance_commission_type=(
                     payload.cash_advance_commission_type
                     if payload.cash_advance_commission_type in ("none", "percentage", "fixed")
@@ -668,6 +670,8 @@ async def update_exchange_rate(
             setting.enable_pos_module = bool(payload.enable_pos_module)
         if payload.cash_advance_enabled is not None:
             setting.cash_advance_enabled = bool(payload.cash_advance_enabled)
+        if payload.cash_advance_allow_usd is not None:
+            setting.cash_advance_allow_usd = bool(payload.cash_advance_allow_usd)
         if payload.cash_advance_commission_type in ("none", "percentage", "fixed"):
             setting.cash_advance_commission_type = payload.cash_advance_commission_type
         if payload.cash_advance_commission_value is not None:
@@ -702,6 +706,7 @@ async def update_exchange_rate(
         "auto_sync_pos": bool(setting.auto_sync_pos),
         "enable_pos_module": bool(getattr(setting, "enable_pos_module", False)),
         "cash_advance_enabled": bool(getattr(setting, "cash_advance_enabled", True)),
+        "cash_advance_allow_usd": bool(getattr(setting, "cash_advance_allow_usd", False)),
         "cash_advance_commission_type": str(getattr(setting, "cash_advance_commission_type", "percentage") or "percentage"),
         "cash_advance_commission_value": float(getattr(setting, "cash_advance_commission_value", 0.0) or 0.0),
         "cash_advance_require_supervisor": bool(getattr(setting, "cash_advance_require_supervisor", False)),
@@ -12893,12 +12898,14 @@ async def _get_business_cash_advance_config(business_id: str, db: AsyncSession) 
     if not s:
         return {
             "enabled": True,
+            "allow_usd": False,
             "commission_type": "percentage",
             "commission_value": 0.0,
             "require_supervisor": False,
         }
     return {
         "enabled": bool(getattr(s, "cash_advance_enabled", True)),
+        "allow_usd": bool(getattr(s, "cash_advance_allow_usd", False)),
         "commission_type": str(getattr(s, "cash_advance_commission_type", "percentage") or "percentage"),
         "commission_value": float(getattr(s, "cash_advance_commission_value", 0.0) or 0.0),
         "require_supervisor": bool(getattr(s, "cash_advance_require_supervisor", False)),
@@ -13186,6 +13193,8 @@ async def create_cash_advance(
     cash_currency = str(payload.get("cash_currency") or "").upper().strip()
     if cash_currency not in ("USD", "VES"):
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="La moneda de salida debe ser USD o VES.")
+    if cash_currency == "USD" and not adv_cfg.get("allow_usd", False):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="El avance en dólares está bloqueado.")
 
     reference_code = str(payload.get("reference_code") or "").strip()
     if not reference_code:

@@ -59,6 +59,7 @@ export const SettingsPage: React.FC = () => {
   const [enableTaxes, setEnableTaxes] = useState<boolean>(true);
   const [autoSync, setAutoSync] = useState<boolean>(true);
   const [caEnabled, setCaEnabled] = useState<boolean>(true);
+  const [caAllowUsd, setCaAllowUsd] = useState<boolean>(false);
   const [caCommissionType, setCaCommissionType] = useState<'none' | 'percentage' | 'fixed'>('percentage');
   const [caCommissionValue, setCaCommissionValue] = useState<string>('0');
   const [caRequireSupervisor, setCaRequireSupervisor] = useState<boolean>(false);
@@ -109,6 +110,7 @@ export const SettingsPage: React.FC = () => {
         setEnableTaxes(Boolean(cfg.enable_taxes));
         setAutoSync(Boolean(cfg.auto_sync_pos));
         setCaEnabled(cfg.cash_advance_enabled !== false);
+        setCaAllowUsd(Boolean(cfg.cash_advance_allow_usd));
         setCaCommissionType((cfg.cash_advance_commission_type as any) || 'percentage');
         setCaCommissionValue(String(cfg.cash_advance_commission_value ?? 0));
         setCaRequireSupervisor(Boolean(cfg.cash_advance_require_supervisor));
@@ -175,6 +177,7 @@ export const SettingsPage: React.FC = () => {
         enable_taxes: enableTaxes,
         auto_sync_pos: autoSync,
         cash_advance_enabled: caEnabled,
+        cash_advance_allow_usd: caAllowUsd,
         cash_advance_commission_type: caCommissionType,
         cash_advance_commission_value: Math.max(0, parseFloat(caCommissionValue) || 0),
         cash_advance_require_supervisor: caRequireSupervisor,
@@ -486,6 +489,19 @@ export const SettingsPage: React.FC = () => {
                     />
                   </div>
                 )}
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
+                <div>
+                  <div className="text-xs font-semibold text-slate-200">Permitir avance en Dólares ($)</div>
+                  <div className="text-[11px] text-slate-500">Bloqueado por defecto (solo Bolívares)</div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={caAllowUsd}
+                  onChange={(e) => setCaAllowUsd(e.target.checked)}
+                  className="w-4 h-4 accent-[#FF7315] cursor-pointer"
+                />
               </div>
 
               <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">

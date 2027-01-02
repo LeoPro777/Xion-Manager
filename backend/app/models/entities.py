@@ -53,6 +53,7 @@ class SystemSettings(Base):
     auto_sync_pos: Mapped[bool] = mapped_column(Boolean, default=True)
     enable_pos_module: Mapped[bool] = mapped_column(Boolean, default=False)
     cash_advance_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    cash_advance_allow_usd: Mapped[bool] = mapped_column(Boolean, default=False)
     cash_advance_commission_type: Mapped[str] = mapped_column(String(20), default="percentage")  # none | percentage | fixed
     cash_advance_commission_value: Mapped[float] = mapped_column(Numeric(12, 4), default=0.0)
     cash_advance_require_supervisor: Mapped[bool] = mapped_column(Boolean, default=False)

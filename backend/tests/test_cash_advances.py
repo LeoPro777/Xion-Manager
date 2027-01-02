@@ -89,6 +89,7 @@ async def async_session():
             exchange_rates={"USD": 1.0, "VES": 50.0, "COP": 4200.0},
             current_exchange_rate_bs=50.0,
             cash_advance_enabled=True,
+            cash_advance_allow_usd=False,
             cash_advance_commission_type="percentage",
             cash_advance_commission_value=5.0,
             cash_advance_require_supervisor=False,
@@ -119,6 +120,31 @@ async def test_cash_advance_accounting_blocks_and_bidirectional_sync(async_sessi
             )
             assert r_open.status_code == 201, r_open.text
             sess_id = r_open.json()["session"]["id"]
+
+            # 0. Por defecto cash_advance_allow_usd=False -> avance en USD bloqueado (403)
+            r_usd_blocked = await client.post(
+                "/api/v1/cash-advances",
+                headers={"Authorization": f"Bearer {cashier_token}"},
+                json={
+                    "branch_id": "br-ca-1",
+                    "cash_session_id": sess_id,
+                    "cash_currency": "USD",
+                    "bill_breakdown": {"20": 2},
+                    "payment_method_id": "PAGO_MOVIL",
+                    "payment_method_label": "Pago Móvil",
+                    "payment_currency": "VES",
+                    "reference_code": "PM-BLOCKED",
+                },
+            )
+            assert r_usd_blocked.status_code == 403
+
+            # Dueño habilita avance en USD explícitamente
+            r_allow_usd = await client.put(
+                "/api/v1/settings/exchange-rate",
+                headers={"Authorization": f"Bearer {owner_token}"},
+                json={"cash_advance_allow_usd": True},
+            )
+            assert r_allow_usd.status_code == 200
 
             # 1. Avance de $40 USD (2x$20) con comisión 5% ($2) -> Pago Móvil a tasa 50 Bs/$
             r_adv = await client.post(

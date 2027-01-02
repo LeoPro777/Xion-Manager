@@ -2920,6 +2920,7 @@ export const api = {
     };
     cash_advance_config?: {
       enabled: boolean;
+      allow_usd?: boolean;
       commission_type: 'none' | 'percentage' | 'fixed';
       commission_value: number;
       require_supervisor: boolean;

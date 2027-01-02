@@ -37,6 +37,7 @@ export interface SystemSettings {
   auto_sync_pos: boolean;
   enable_pos_module?: boolean;
   cash_advance_enabled?: boolean;
+  cash_advance_allow_usd?: boolean;
   cash_advance_commission_type?: 'none' | 'percentage' | 'fixed';
   cash_advance_commission_value?: number;
   cash_advance_require_supervisor?: boolean;

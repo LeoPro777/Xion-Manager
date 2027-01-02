@@ -71,6 +71,7 @@ class SystemSettingsUpdate(BaseModel):
     auto_sync_pos: bool = True
     enable_pos_module: Optional[bool] = None
     cash_advance_enabled: Optional[bool] = None
+    cash_advance_allow_usd: Optional[bool] = None
     cash_advance_commission_type: Optional[str] = None
     cash_advance_commission_value: Optional[float] = Field(None, ge=0)
     cash_advance_require_supervisor: Optional[bool] = None
@@ -110,6 +111,7 @@ class SystemSettingsResponse(BaseModel):
     auto_sync_pos: bool
     enable_pos_module: bool = False
     cash_advance_enabled: bool = True
+    cash_advance_allow_usd: bool = False
     cash_advance_commission_type: str = "percentage"
     cash_advance_commission_value: float = 0.0
     cash_advance_require_supervisor: bool = False
