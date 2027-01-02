@@ -1030,40 +1030,41 @@ export const BranchesPage: React.FC = () => {
           )}
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap">
-          <div className="relative bg-slate-900 border border-slate-800/90 rounded-xl px-3 py-2 text-xs text-slate-300 flex items-center">
-            <span className="text-slate-500 mr-1">Sede:</span>
+        <div className="flex items-center gap-1.5 sm:gap-2 flex-nowrap w-full md:w-auto">
+          <div className="relative flex-1 min-w-0 md:flex-initial bg-slate-900 border border-slate-800/90 rounded-xl px-2.5 sm:px-3 py-2 text-[11px] sm:text-xs text-slate-300 flex items-center">
+            <span className="hidden sm:inline text-slate-500 mr-1 shrink-0">Sede:</span>
             <select
               value={branchFilter}
               onChange={e => {
                 setBranchFilter(e.target.value);
                 if (e.target.value !== 'all') setSelectedBranchId(e.target.value);
               }}
-              className="bg-transparent pr-5 text-slate-100 font-medium focus:outline-none appearance-none cursor-pointer max-w-[140px] truncate"
+              aria-label="Filtrar por sede"
+              className="w-full bg-transparent pr-4 sm:pr-5 text-slate-100 font-medium focus:outline-none appearance-none cursor-pointer md:max-w-[140px] truncate"
             >
               <option value="all" className="bg-slate-900">Todas</option>
               {branches.map(b => (
                 <option key={b.id} value={b.id} className="bg-slate-900">{b.name}</option>
               ))}
             </select>
-            <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2.5 pointer-events-none" />
+            <ChevronDown className="w-3.5 h-3.5 text-slate-500 absolute right-2 sm:right-2.5 pointer-events-none" />
           </div>
 
           <button
             type="button"
             onClick={handleOpenPairingModal}
-            className="flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-xs transition-colors shrink-0"
+            className="flex items-center justify-center gap-1 sm:gap-1.5 px-2.5 sm:px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-semibold text-[11px] sm:text-xs whitespace-nowrap transition-colors shrink-0"
           >
-            <Tv className="w-3.5 h-3.5" />
+            <Tv className="w-3.5 h-3.5 shrink-0" />
             <span>Conectar caja</span>
           </button>
 
           <button
             type="button"
             onClick={() => handleOpenBranchModal()}
-            className="flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-medium text-xs transition-colors shrink-0"
+            className="flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 font-medium text-[11px] sm:text-xs whitespace-nowrap transition-colors shrink-0"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-3.5 h-3.5 shrink-0" />
             <span>Nueva Sucursal</span>
           </button>
         </div>
