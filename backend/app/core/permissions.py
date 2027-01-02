@@ -10,6 +10,7 @@ from fastapi import HTTPException, status
 
 ALL_MODULES: List[str] = [
     "dashboard",
+    "pos",
     "sales",
     "branches",
     "inventory",
@@ -31,6 +32,7 @@ ROLE_MATRIX: Dict[str, Dict[str, object]] = {
         "default_module": "dashboard",
         "actions": {
             "dashboard": ["view"],
+            "pos": ["view", "sell", "hold_sale", "open_session"],
             "sales": ["view", "create", "refund", "export"],
             "branches": ["view", "create", "edit", "delete", "pair_register"],
             "inventory": ["view", "create", "edit", "delete", "adjust_stock", "shrinkage", "transfer", "export", "import"],
@@ -51,6 +53,7 @@ ROLE_MATRIX: Dict[str, Dict[str, object]] = {
         "default_module": "dashboard",
         "actions": {
             "dashboard": ["view"],
+            "pos": ["view", "sell", "hold_sale", "open_session"],
             "sales": ["view", "create", "refund", "export"],
             "branches": ["view", "create", "edit", "pair_register"],
             "inventory": ["view", "create", "edit", "delete", "adjust_stock", "shrinkage", "transfer", "export", "import"],
@@ -70,6 +73,7 @@ ROLE_MATRIX: Dict[str, Dict[str, object]] = {
         "default_module": "dashboard",
         "actions": {
             "dashboard": ["view"],
+            "pos": ["view", "sell", "hold_sale", "open_session"],
             "sales": ["view", "create", "refund", "export"],
             "branches": ["view", "edit", "pair_register"],
             "inventory": ["view", "create", "edit", "adjust_stock", "shrinkage", "transfer", "export"],
@@ -84,6 +88,7 @@ ROLE_MATRIX: Dict[str, Dict[str, object]] = {
         "default_module": "dashboard",
         "actions": {
             "dashboard": ["view"],
+            "pos": ["view", "sell", "hold_sale", "open_session"],
             "sales": ["view", "create", "refund"],
             "inventory": ["view", "adjust_stock", "shrinkage"],
             "clients": ["view", "create", "collect", "remind"],
@@ -106,6 +111,7 @@ ROLE_MATRIX: Dict[str, Dict[str, object]] = {
     "CASHIER": {
         "default_module": "sales",
         "actions": {
+            "pos": ["view", "sell", "hold_sale", "open_session"],
             "sales": ["view", "create"],
             "clients": ["view", "create"],
             "preferences": ["view", "edit"],

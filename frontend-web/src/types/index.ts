@@ -35,6 +35,7 @@ export interface SystemSettings {
   tax_rate: number;
   enable_taxes: boolean;
   auto_sync_pos: boolean;
+  enable_pos_module?: boolean;
   currency_symbol: string;
   cash_denominations?: Record<string, number[]>;
   updated_at: string;

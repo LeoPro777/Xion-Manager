@@ -15,6 +15,7 @@ import { PaymentReportsPage } from './pages/PaymentReportsPage';
 import { PreferencesPage } from './pages/PreferencesPage';
 import { ClientsPage } from './pages/ClientsPage';
 import { SalesPage } from './pages/SalesPage';
+import { PosPage } from './pages/PosPage';
 import { CatalogPage } from './pages/CatalogPage';
 import { PublicCatalogPage } from './pages/PublicCatalogPage';
 import { OnboardingWizardModal } from './components/OnboardingWizardModal';
@@ -144,6 +145,14 @@ export const App: React.FC = () => {
     }
 
     api.getPreferences().then(applySystemPreferences);
+
+    const onSettingsUpdated = () => {
+      if (localStorage.getItem('xion_access_token')) {
+        verifyUserAndPermissionsFromBackend();
+      }
+    };
+    window.addEventListener('xion:settings-updated', onSettingsUpdated);
+    return () => window.removeEventListener('xion:settings-updated', onSettingsUpdated);
   }, []);
 
   // Sincronizar persistencia local para usuarios existentes que no requieren onboarding
@@ -231,6 +240,8 @@ export const App: React.FC = () => {
     switch (effectiveTab) {
       case 'dashboard':
         return <DashboardPage />;
+      case 'pos':
+        return <PosPage />;
       case 'sales':
         return <SalesPage />;
       case 'branches':

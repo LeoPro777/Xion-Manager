@@ -387,6 +387,7 @@ export const api = {
       tax_rate: Number(data.tax_rate ?? 16.0),
       enable_taxes: Boolean(data.enable_taxes),
       auto_sync_pos: Boolean(data.auto_sync_pos),
+      enable_pos_module: Boolean(data.enable_pos_module),
       currency_symbol: data.currency_symbol || '$',
       cash_denominations: data.cash_denominations,
       updated_at: data.updated_at || new Date().toISOString()
@@ -412,6 +413,7 @@ export const api = {
       tax_rate: Number(rateData.tax_rate ?? 16.0),
       enable_taxes: rateData.enable_taxes ?? true,
       auto_sync_pos: rateData.auto_sync_pos ?? true,
+      ...(typeof rateData.enable_pos_module === 'boolean' ? { enable_pos_module: rateData.enable_pos_module } : {}),
       ...(rateData.currency_symbol ? { currency_symbol: rateData.currency_symbol } : {}),
     };
 
@@ -437,6 +439,7 @@ export const api = {
       tax_rate: Number(data.tax_rate ?? payload.tax_rate),
       enable_taxes: Boolean(data.enable_taxes),
       auto_sync_pos: Boolean(data.auto_sync_pos),
+      enable_pos_module: Boolean(data.enable_pos_module),
       currency_symbol: data.currency_symbol || '$',
       cash_denominations: data.cash_denominations,
       updated_at: data.updated_at || new Date().toISOString()
@@ -2816,6 +2819,93 @@ export const api = {
       console.warn('Fallback a ventas locales/memoria', e);
     }
     return { items: [], total: 0, page, limit };
+  },
+
+  async getActiveCashSession(branchId?: string): Promise<{ active: boolean; session: any | null }> {
+    try {
+      const q = branchId && branchId !== 'all' ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+      const res = await authFetch(`/api/v1/cash-sessions/active${q}`, { headers: authHeaders() });
+      if (res.ok) return await res.json();
+    } catch {}
+    return { active: false, session: null };
+  },
+
+  async openCashSession(payload: {
+    branch_id?: string;
+    cash_register_id?: string;
+    opening_balance_usd?: number;
+    opening_balance_bs?: number;
+  }): Promise<{ active: boolean; session: any }> {
+    const res = await authFetch('/api/v1/cash-sessions/open', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.detail || 'No se pudo abrir la caja.');
+    }
+    return await res.json();
+  },
+
+  async getHeldSales(branchId?: string): Promise<any[]> {
+    try {
+      const q = branchId && branchId !== 'all' ? `?branch_id=${encodeURIComponent(branchId)}` : '';
+      const res = await authFetch(`/api/v1/pos/held-sales${q}`, { headers: authHeaders() });
+      if (res.ok) {
+        const data = await res.json();
+        return Array.isArray(data?.held_sales) ? data.held_sales : [];
+      }
+    } catch {}
+    return [];
+  },
+
+  async createHeldSale(payload: Record<string, any>): Promise<any> {
+    const res = await authFetch('/api/v1/pos/held-sales', {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err?.detail || 'No se pudo guardar la venta en espera.');
+    }
+    return await res.json();
+  },
+
+  async claimHeldSale(heldSaleId: string, registerName = 'Caja Móvil'): Promise<{ status: number; data: any }> {
+    const res = await authFetch(`/api/v1/pos/held-sales/${heldSaleId}/claim`, {
+      method: 'POST',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ register_id: 'pos-mobile', register_name: registerName }),
+    });
+    const data = await res.json().catch(() => ({}));
+    return { status: res.status, data };
+  },
+
+  async deleteHeldSale(heldSaleId: string): Promise<void> {
+    await authFetch(`/api/v1/pos/held-sales/${heldSaleId}`, {
+      method: 'DELETE',
+      headers: authHeaders(),
+    });
+  },
+
+  async verifySupervisor(credential: string): Promise<{ authorized: boolean; supervisor_id?: string; supervisor_name?: string; detail?: string }> {
+    // Usa fetch directo (NO authFetch) para que un error 401/403 jamás cierre la sesión del cajero
+    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('xion_access_token') : null;
+    const res = await fetch('/api/v1/auth/verify-supervisor', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ pin: credential }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { authorized: false, detail: data?.detail || 'Clave de supervisor incorrecta.' };
+    }
+    return { authorized: true, supervisor_id: data.supervisor_id, supervisor_name: data.supervisor_name };
   },
 
   async getSaleDetail(saleId: string): Promise<Sale> {

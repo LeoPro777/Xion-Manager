@@ -500,6 +500,7 @@ async def get_exchange_rate(
             "tax_rate": float(setting.tax_rate),
             "enable_taxes": bool(setting.enable_taxes),
             "auto_sync_pos": bool(setting.auto_sync_pos),
+            "enable_pos_module": bool(getattr(setting, "enable_pos_module", False)),
             "currency_symbol": CURRENCY_SYMBOLS.get(base_c, str(setting.currency_symbol or "$")),
             "cash_denominations": norm_denoms,
             "updated_at": setting.updated_at or datetime.utcnow()
@@ -631,6 +632,7 @@ async def update_exchange_rate(
                 tax_rate=payload.tax_rate,
                 enable_taxes=payload.enable_taxes,
                 auto_sync_pos=payload.auto_sync_pos,
+                enable_pos_module=bool(payload.enable_pos_module) if payload.enable_pos_module is not None else False,
                 currency_symbol=resolved_symbol,
                 cash_denominations=denoms_dict or _normalize_cash_denominations(None),
                 updated_at=datetime.utcnow()
@@ -645,6 +647,8 @@ async def update_exchange_rate(
             setting.tax_rate = payload.tax_rate
             setting.enable_taxes = payload.enable_taxes
             setting.auto_sync_pos = payload.auto_sync_pos
+            if payload.enable_pos_module is not None:
+                setting.enable_pos_module = bool(payload.enable_pos_module)
             setting.currency_symbol = resolved_symbol
             if denoms_dict is not None:
                 setting.cash_denominations = denoms_dict
@@ -671,6 +675,7 @@ async def update_exchange_rate(
         "tax_rate": float(setting.tax_rate),
         "enable_taxes": bool(setting.enable_taxes),
         "auto_sync_pos": bool(setting.auto_sync_pos),
+        "enable_pos_module": bool(getattr(setting, "enable_pos_module", False)),
         "currency_symbol": resolved_symbol,
         "cash_denominations": norm_denoms,
         "updated_at": setting.updated_at or datetime.utcnow()
@@ -2332,6 +2337,18 @@ async def get_user_profile(
         "updated_at": pref.updated_at.isoformat() if getattr(pref, "updated_at", None) else None
     }
 
+    access_payload = get_role_access_payload(user.role)
+    if user.business_id:
+        pos_cfg_res = await db.execute(
+            select(SystemSettingsModel.enable_pos_module).where(SystemSettingsModel.business_id == user.business_id).limit(1)
+        )
+        pos_enabled = bool(pos_cfg_res.scalar_one_or_none())
+    else:
+        pos_enabled = False
+    if not pos_enabled and "pos" in access_payload["allowed_modules"]:
+        access_payload["allowed_modules"] = [m for m in access_payload["allowed_modules"] if m != "pos"]
+        access_payload["allowed_actions"].pop("pos", None)
+
     return {
         "user": {
             "id": user.id,
@@ -2352,20 +2369,31 @@ async def get_user_profile(
         },
         "preferences": pref_dict,
         "session": session_data,
-        "access": get_role_access_payload(user.role),
+        "access": access_payload,
     }
 
 
 @api_router.get("/auth/permissions", response_model=RoleAccessResponse)
 async def get_current_user_permissions(
     auth_data: tuple[UserModel, Optional[UserSessionModel]] = Depends(get_current_user_and_session),
+    db: AsyncSession = Depends(get_db),
 ):
     """
     Valida el rol del usuario autenticado en el servidor y retorna exclusivamente
     los módulos y acciones permitidos para ese rol.
     """
     user, _ = auth_data
-    return get_role_access_payload(user.role)
+    access_payload = get_role_access_payload(user.role)
+    pos_enabled = False
+    if user.business_id:
+        pos_cfg_res = await db.execute(
+            select(SystemSettingsModel.enable_pos_module).where(SystemSettingsModel.business_id == user.business_id).limit(1)
+        )
+        pos_enabled = bool(pos_cfg_res.scalar_one_or_none())
+    if not pos_enabled and "pos" in access_payload["allowed_modules"]:
+        access_payload["allowed_modules"] = [m for m in access_payload["allowed_modules"] if m != "pos"]
+        access_payload["allowed_actions"].pop("pos", None)
+    return access_payload
 
 
 @api_router.get("/users/me/preferences", response_model=UserPreferenceResponse)
@@ -10819,8 +10847,8 @@ async def create_sale_transaction(
             _validate_cash_divisibility(float(p.amount_tendered), p.currency or "USD", cash_denoms_sale, label="Pago")
         if p.change_amount and float(p.change_amount) > 0:
             chg_method = str(p.change_method or "").upper()
-            if chg_method in ("CASH_USD", "CASH_VES", "EFECTIVO_USD", "EFECTIVO_VES") or (not chg_method and is_cash_payment):
-                chg_curr = p.change_currency or ("VES" if "VES" in chg_method else "USD")
+            if chg_method in ("CASH_USD", "CASH_VES", "CASH_COP", "EFECTIVO_USD", "EFECTIVO_VES", "EFECTIVO_COP") or (not chg_method and is_cash_payment):
+                chg_curr = p.change_currency or ("COP" if "COP" in chg_method else "VES" if "VES" in chg_method else "USD")
                 _validate_cash_divisibility(float(p.change_amount), chg_curr, cash_denoms_sale, label="Vuelto")
 
     client_obj = None
@@ -11530,6 +11558,168 @@ async def void_delivery_note(
     except Exception:
         pass
     raise HTTPException(status_code=404, detail="Nota de entrega no encontrada.")
+
+
+@api_router.get("/cash-sessions/active")
+async def get_active_cash_session(
+    branch_id: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Retorna la sesión de caja abierta actualmente para la sucursal del negocio.
+    """
+    verify_system_operational()
+    biz_id, _ = _require_tenant_context(authorization)
+    stmt = select(CashSessionModel).where(
+        CashSessionModel.business_id == biz_id,
+        func.lower(CashSessionModel.status) == "open",
+    )
+    if branch_id and branch_id != "all":
+        stmt = stmt.where(CashSessionModel.branch_id == branch_id)
+    stmt = stmt.order_by(CashSessionModel.opening_time.desc()).limit(1)
+    cs = (await db.execute(stmt)).scalar_one_or_none()
+    if not cs:
+        return {"active": False, "session": None}
+    return {
+        "active": True,
+        "session": {
+            "id": cs.id,
+            "business_id": cs.business_id,
+            "branch_id": cs.branch_id,
+            "cash_register_id": cs.cash_register_id,
+            "user_email": cs.user_email,
+            "status": cs.status,
+            "opening_balance_usd": float(cs.opening_balance_usd or 0.0),
+            "opening_balance_bs": float(cs.opening_balance_bs or 0.0),
+            "expected_cash_usd": float(cs.expected_cash_usd or cs.opening_balance_usd or 0.0),
+            "expected_cash_ves": float(cs.expected_cash_ves or cs.opening_balance_bs or 0.0),
+            "total_sales_usd": float(cs.total_sales_usd or 0.0),
+            "opening_time": cs.opening_time.isoformat() if cs.opening_time else None,
+        },
+    }
+
+
+@api_router.post("/cash-sessions/open", status_code=status.HTTP_201_CREATED)
+async def open_cash_session_web(
+    payload: CashSessionOpen,
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    Abre un turno de caja desde TRIAK Manager (Módulo de Caja móvil/web).
+    """
+    verify_system_operational()
+    biz_id, usr_id = _require_tenant_context(authorization)
+    current_user = await get_optional_current_user(authorization, db)
+
+    branch_id = payload.branch_id
+    if not branch_id or branch_id == "all":
+        b_res = await db.execute(
+            select(BranchModel.id).where(BranchModel.business_id == biz_id).order_by(BranchModel.created_at.asc()).limit(1)
+        )
+        branch_id = b_res.scalar_one_or_none() or "branch-1"
+
+    # Reutilizar si ya existe una sesión abierta en esa sucursal
+    existing = (
+        await db.execute(
+            select(CashSessionModel)
+            .where(
+                CashSessionModel.business_id == biz_id,
+                CashSessionModel.branch_id == branch_id,
+                func.lower(CashSessionModel.status) == "open",
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if existing:
+        return {
+            "active": True,
+            "session": {
+                "id": existing.id,
+                "business_id": existing.business_id,
+                "branch_id": existing.branch_id,
+                "cash_register_id": existing.cash_register_id,
+                "status": existing.status,
+                "opening_balance_usd": float(existing.opening_balance_usd or 0.0),
+                "opening_balance_bs": float(existing.opening_balance_bs or 0.0),
+                "expected_cash_usd": float(existing.expected_cash_usd or existing.opening_balance_usd or 0.0),
+                "expected_cash_ves": float(existing.expected_cash_ves or existing.opening_balance_bs or 0.0),
+                "opening_time": existing.opening_time.isoformat() if existing.opening_time else None,
+            },
+        }
+
+    now_dt = datetime.utcnow()
+    cs = CashSessionModel(
+        id=f"sess-{uuid.uuid4().hex[:10]}",
+        business_id=biz_id,
+        branch_id=branch_id,
+        cash_register_id=payload.cash_register_id or "pos-mobile",
+        user_id=usr_id,
+        user_email=current_user.email if current_user else None,
+        status="open",
+        opening_balance_usd=float(payload.opening_balance_usd or 0.0),
+        opening_balance_bs=float(payload.opening_balance_bs or 0.0),
+        opening_balance_ves=float(payload.opening_balance_bs or 0.0),
+        expected_cash_usd=float(payload.opening_balance_usd or 0.0),
+        expected_cash_ves=float(payload.opening_balance_bs or 0.0),
+        opening_time=now_dt,
+        created_at=now_dt,
+    )
+    db.add(cs)
+    await db.commit()
+    await db.refresh(cs)
+    return {
+        "active": True,
+        "session": {
+            "id": cs.id,
+            "business_id": cs.business_id,
+            "branch_id": cs.branch_id,
+            "cash_register_id": cs.cash_register_id,
+            "status": cs.status,
+            "opening_balance_usd": float(cs.opening_balance_usd or 0.0),
+            "opening_balance_bs": float(cs.opening_balance_bs or 0.0),
+            "expected_cash_usd": float(cs.expected_cash_usd or 0.0),
+            "expected_cash_ves": float(cs.expected_cash_ves or 0.0),
+            "opening_time": cs.opening_time.isoformat() if cs.opening_time else None,
+        },
+    }
+
+
+@api_router.post("/auth/verify-supervisor")
+async def verify_supervisor_override(
+    payload: dict = Body(...),
+    authorization: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Autorización de supervisor para ventas > $500 USD.
+    Nunca devuelve 401 para no cerrar la sesión del cajero; devuelve 200 o 403.
+    """
+    verify_system_operational()
+    biz_id, _ = _require_tenant_context(authorization)
+    credential = str(payload.get("pin") or payload.get("password") or payload.get("qr_code") or "").strip()
+    if not credential:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Ingresa la clave o código de supervisor.")
+
+    res = await db.execute(
+        select(UserModel).where(
+            UserModel.business_id == biz_id,
+            UserModel.is_active == True,
+            UserModel.role.in_(["OWNER", "ADMIN", "BRANCH_MANAGER", "SUPERVISOR"]),
+        )
+    )
+    supervisors = res.scalars().all()
+    for sup in supervisors:
+        if (sup.hashed_password and verify_password(credential, sup.hashed_password)) or credential == sup.id:
+            return {
+                "authorized": True,
+                "supervisor_id": sup.id,
+                "supervisor_name": sup.full_name,
+                "role": sup.role,
+            }
+
+    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Clave de supervisor incorrecta.")
 
 
 @api_router.get("/cash-sessions")

@@ -57,6 +57,7 @@ export const SettingsPage: React.FC = () => {
   const [taxRate, setTaxRate] = useState<string>('16');
   const [enableTaxes, setEnableTaxes] = useState<boolean>(true);
   const [autoSync, setAutoSync] = useState<boolean>(true);
+  const [enablePosModule, setEnablePosModule] = useState<boolean>(false);
   const [saving, setSaving] = useState(false);
   const [successMsg, setSuccessMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
@@ -86,6 +87,7 @@ export const SettingsPage: React.FC = () => {
         setTaxRate(String(cfg.tax_rate ?? 16));
         setEnableTaxes(Boolean(cfg.enable_taxes));
         setAutoSync(Boolean(cfg.auto_sync_pos));
+        setEnablePosModule(Boolean(cfg.enable_pos_module));
       })
       .catch(() => {
         setErrorMsg('No se pudieron cargar los ajustes.');
@@ -148,6 +150,7 @@ export const SettingsPage: React.FC = () => {
         tax_rate: parseFloat(taxRate) || 0,
         enable_taxes: enableTaxes,
         auto_sync_pos: autoSync,
+        enable_pos_module: enablePosModule,
       });
       setSettings(updated);
       syncCurrencyStateFromSettings(updated);
@@ -396,6 +399,30 @@ export const SettingsPage: React.FC = () => {
               onChange={(e) => setAutoSync(e.target.checked)}
               className="w-4 h-4 accent-[#FF7315] cursor-pointer"
             />
+          </div>
+
+          <div className="pt-3 border-t border-slate-800 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-xs font-semibold text-slate-100">Módulo de Caja</div>
+              <div className="text-[11px] text-slate-500">
+                Actívalo para vender y cobrar desde el teléfono o navegador
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={enablePosModule}
+              onClick={() => setEnablePosModule((prev) => !prev)}
+              className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors shrink-0 ${
+                enablePosModule ? 'bg-[#FF7315]' : 'bg-slate-700'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                  enablePosModule ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
           </div>
         </div>
 

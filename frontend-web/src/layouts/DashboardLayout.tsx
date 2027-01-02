@@ -162,6 +162,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
       title: 'OPERACIÓN',
       items: [
         { id: 'dashboard', label: 'Panel Principal', icon: LayoutDashboard },
+        { id: 'pos', label: 'Caja', icon: CreditCard },
         { id: 'sales', label: 'Ventas', icon: ShoppingBag },
         { id: 'branches', label: 'Sucursales', icon: Store },
         { id: 'inventory', label: 'Inventario', icon: Package },
@@ -198,6 +199,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
 
   const tabTitles: Record<string, string> = {
     dashboard: 'Panel Principal',
+    pos: 'Caja',
     sales: 'Ventas',
     branches: 'Sucursales',
     inventory: 'Inventario',
@@ -794,6 +796,7 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
           {(() => {
             const primaryCandidates = [
               { id: 'dashboard', label: 'Panel', icon: LayoutDashboard },
+              { id: 'pos', label: 'Caja', icon: CreditCard },
               { id: 'branches', label: 'Sucursales', icon: Store },
               { id: 'inventory', label: 'Inventario', icon: Package },
               { id: 'purchases', label: 'Compras', icon: ShoppingCart },
@@ -880,7 +883,10 @@ export const DashboardLayout: React.FC<LayoutProps> = ({
               {/* Grid of Secondary Modules (filtrados por permisos del backend) */}
               <div className="grid grid-cols-2 gap-2 text-xs">
                 {[
+                  { id: 'pos', label: 'Caja', icon: CreditCard },
                   { id: 'sales', label: 'Ventas', icon: ShoppingBag },
+                  { id: 'branches', label: 'Sucursales', icon: Store },
+                  { id: 'purchases', label: 'Compras', icon: ShoppingCart },
                   { id: 'catalog', label: 'Catálogo Web', icon: Globe },
                   { id: 'clients', label: 'Clientes', icon: UserCheck },
                   { id: 'payment-methods', label: 'Métodos de Pago', icon: Coins },

@@ -245,6 +245,7 @@ async def on_startup():
                 "ALTER TABLE public.businesses ADD COLUMN IF NOT EXISTS municipality VARCHAR(80) DEFAULT 'Maracaibo';",
                 "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS base_currency VARCHAR(10) DEFAULT 'USD';",
                 "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS bs_rate_mode VARCHAR(20) DEFAULT 'MANUAL';",
+                "ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS enable_pos_module BOOLEAN DEFAULT FALSE;",
                 "ALTER TABLE public.clients ADD COLUMN IF NOT EXISTS last_reminder_sent_at TIMESTAMP WITHOUT TIME ZONE;",
                 """ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS enabled_currencies JSONB DEFAULT '["VES"]'::jsonb;""",
                 """ALTER TABLE public.business_settings ADD COLUMN IF NOT EXISTS exchange_rates JSONB;""",

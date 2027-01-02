@@ -51,6 +51,7 @@ class SystemSettings(Base):
     tax_rate: Mapped[float] = mapped_column(Numeric(5, 2), default=16.00)
     enable_taxes: Mapped[bool] = mapped_column(Boolean, default=True)
     auto_sync_pos: Mapped[bool] = mapped_column(Boolean, default=True)
+    enable_pos_module: Mapped[bool] = mapped_column(Boolean, default=False)
     currency_symbol: Mapped[str] = mapped_column(String(10), default="Bs.")
     cash_denominations: Mapped[Optional[dict]] = mapped_column(
         JSON,

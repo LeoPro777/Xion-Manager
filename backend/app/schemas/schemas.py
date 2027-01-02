@@ -69,6 +69,7 @@ class SystemSettingsUpdate(BaseModel):
     tax_rate: float = Field(16.0, ge=0)
     enable_taxes: bool = True
     auto_sync_pos: bool = True
+    enable_pos_module: Optional[bool] = None
     currency_symbol: Optional[str] = None
     cash_denominations: Optional[CashDenominationsSchema] = None
 
@@ -103,6 +104,7 @@ class SystemSettingsResponse(BaseModel):
     tax_rate: float
     enable_taxes: bool
     auto_sync_pos: bool
+    enable_pos_module: bool = False
     currency_symbol: str
     cash_denominations: Dict[str, List[int]] = Field(
         default_factory=lambda: dict(DEFAULT_CASH_DENOMINATIONS)
